@@ -66,7 +66,7 @@ class Hud(context: Context) : View(context) {
         val state = Native.state()
         if (state != 1) {
             paint.textSize = u * 1.2f
-            val title = when (state) { 2 -> "VICTORY!"; 3 -> "Aap out ho gaye"; else -> "Zone Battle 3D" }
+            val title = when (state) { 2 -> "VICTORY!"; 3 -> "Aap out ho gaye"; else -> "Mobestra Charger" }
             canvas.drawText(title, width / 2f, height * 0.4f, paint)
             paint.textSize = u * 0.6f
             canvas.drawText("Screen chhoo kar khelo", width / 2f, height * 0.55f, paint)

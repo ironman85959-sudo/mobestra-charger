@@ -1,4 +1,4 @@
-name: Build Game APK
+name: Build Mobestra Charger APK
 on: [push, workflow_dispatch]
 jobs:
   apk:
@@ -12,4 +12,4 @@ jobs:
       - run: gradle assembleDebug --no-daemon 2>&1 | tee build.log || { grep -E "^e:|error:" build.log | head -10 | while read -r l; do echo "::error::$l"; done; exit 1; }
         shell: bash -eo pipefail {0}
       - uses: actions/upload-artifact@v4
-        with: { name: zone-battle-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+        with: { name: mobestra-charger-apk, path: app/build/outputs/apk/debug/app-debug.apk }
