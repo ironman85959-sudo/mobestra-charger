@@ -34,6 +34,7 @@ object Native {
     external fun drawFrame()
     external fun setMove(x: Float, z: Float)
     external fun setFiring(on: Boolean)
+    external fun setAim(yaw: Float)
     external fun restart()
     external fun state(): Int
     external fun hp(): Int
@@ -65,16 +66,17 @@ class Online(private val surface: GLSurfaceView) {
     private var x = 0f
     private var z = 0f
     private var fire = false
+    private var aim = PI.toFloat()
 
     private val sender = object : Runnable {
         override fun run() {
             if (mode != Mode.ONLINE) return
-            socket?.send(JSONObject().put("t", "in").put("x", x.toDouble()).put("z", z.toDouble()).put("f", fire).toString())
+            socket?.send(JSONObject().put("t", "in").put("x", x.toDouble()).put("z", z.toDouble()).put("f", fire).put("a", aim.toDouble()).toString())
             main.postDelayed(this, 66)
         }
     }
 
-    fun input(moveX: Float, moveZ: Float, firing: Boolean) { x = moveX; z = moveZ; fire = firing }
+    fun input(moveX: Float, moveZ: Float, firing: Boolean, yaw: Float) { x = moveX; z = moveZ; fire = firing; aim = yaw }
 
     fun connect() {
         close()
@@ -157,6 +159,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private var fireId = -1
     private var moveX = 0f
     private var moveZ = 0f
+    private var yaw = PI.toFloat()
+    private var lookId = -1
+    private var lookX = 0f
     private val unit get() = height / 10f
 
     override fun onDraw(canvas: Canvas) {
@@ -174,11 +179,15 @@ class Hud(context: Context, private val net: Online) : View(context) {
         canvas.drawText("FIRE", width - u * 2.6f, height - u * 2.4f, paint)
         when (net.mode) {
             Mode.OFFLINE -> {
+                canvas.drawText("+", width / 2f, height / 2f, paint)
                 canvas.drawText("HP ${Native.hp()}   Zone ${Native.radius()}m   Dushman ${Native.botCount()}", width / 2f, u, paint)
                 val state = Native.state()
                 if (state >= 2) title(canvas, if (state == 2) "VICTORY!" else "Aap out ho gaye", "Menu ke liye chhoo")
             }
-            Mode.ONLINE -> canvas.drawText("HP ${Native.netHp()}   Zone ${Native.netRadius()}m   Bache ${Native.netAlive()}", width / 2f, u, paint)
+            Mode.ONLINE -> {
+                canvas.drawText("+", width / 2f, height / 2f, paint)
+                canvas.drawText("HP ${Native.netHp()}   Zone ${Native.netRadius()}m   Bache ${Native.netAlive()}", width / 2f, u, paint)
+            }
             Mode.MENU -> {
                 title(canvas, "Mobestra Charger", "")
                 paint.textSize = u * 0.8f
@@ -199,9 +208,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
     }
 
     private fun releaseAll() {
-        stickId = -1; fireId = -1; moveX = 0f; moveZ = 0f
+        stickId = -1; fireId = -1; lookId = -1; moveX = 0f; moveZ = 0f
         Native.setMove(0f, 0f); Native.setFiring(false)
-        net.input(0f, 0f, false)
+        net.input(0f, 0f, false, yaw)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -222,7 +231,16 @@ class Hud(context: Context, private val net: Online) : View(context) {
                 return true
             }
             if (e.getX(i) < width / 2) stickId = e.getPointerId(i)
-            else { fireId = e.getPointerId(i); Native.setFiring(true) }
+            else if (hypot(e.getX(i) - (width - unit * 2.6f), e.getY(i) - (height - unit * 2.6f)) < unit * 1.6f) {
+                fireId = e.getPointerId(i); Native.setFiring(true)
+                if (lookId < 0) { lookId = fireId; lookX = e.getX(i) }
+            } else { lookId = e.getPointerId(i); lookX = e.getX(i) }
+        }
+        // ungli khiskao to camera ghoomta hai
+        val l2 = e.findPointerIndex(lookId)
+        if (l2 >= 0) {
+            yaw -= (e.getX(l2) - lookX) / width * 4f
+            lookX = e.getX(l2)
         }
         val s = e.findPointerIndex(stickId)
         if (s >= 0) {
@@ -230,15 +248,20 @@ class Hud(context: Context, private val net: Online) : View(context) {
             val y = (e.getY(s) - (height - unit * 2.6f)) / (unit * 1.2f)
             val l = max(1f, hypot(x, y))
             moveX = x / l; moveZ = y / l
-            Native.setMove(moveX, moveZ)
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_UP) {
             val id = e.getPointerId(i)
             val all = action != MotionEvent.ACTION_POINTER_UP
-            if (all || id == stickId) { stickId = -1; moveX = 0f; moveZ = 0f; Native.setMove(0f, 0f) }
+            if (all || id == stickId) { stickId = -1; moveX = 0f; moveZ = 0f }
             if (all || id == fireId) { fireId = -1; Native.setFiring(false) }
+            if (all || id == lookId) lookId = -1
         }
-        net.input(moveX, moveZ, fireId >= 0)
+        // joystick ki disha camera ke hisaab se duniya me badlo
+        val worldX = -cos(yaw) * moveX - sin(yaw) * moveZ
+        val worldZ = sin(yaw) * moveX - cos(yaw) * moveZ
+        Native.setAim(yaw)
+        Native.setMove(worldX, worldZ)
+        net.input(worldX, worldZ, fireId >= 0, yaw)
         return true
     }
 }
@@ -251,6 +274,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Native.newGame()
+        Native.setAim(PI.toFloat())
         surface = GLSurfaceView(this)
         net = Online(surface)
         val hud = Hud(this, net)

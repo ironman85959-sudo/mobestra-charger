@@ -47,7 +47,7 @@ class Room {
     const humans = [...this.players];
     for (let id = 0; id < SIZE; id++) {
       const ws = humans[id] || null;
-      const u = { id, ws, ...freeSpot(), angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false };
+      const u = { id, ws, ...freeSpot(), angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI };
       if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls, map: MAP }); }
       this.units.push(u);
     }
@@ -96,13 +96,17 @@ class Room {
         if (len > 0.1) {
           const k = 8 * TICK / Math.max(1, len);
           move(u, u.mx * k, u.mz * k);
-          u.angle = Math.atan2(u.mx, u.mz);
         }
+        u.angle = u.aim;
         if (u.fire && u.cool <= 0) {
-          let near = null, best = 28;
-          for (const o of alive) if (o !== u && dist(u, o) < best) { best = dist(u, o); near = o; }
-          if (near) u.angle = Math.atan2(near.x - u.x, near.z - u.z);
-          this.shoot(u, u.angle);
+          // halki aim madad: sirf crosshair ke paas wale dushman par
+          let shot = u.angle, best = 28;
+          for (const o of alive) {
+            const d = dist(u, o), to = Math.atan2(o.x - u.x, o.z - u.z);
+            const off = Math.atan2(Math.sin(to - u.angle), Math.cos(to - u.angle));
+            if (o !== u && d < best && Math.abs(off) < 0.15) { best = d; shot = to; }
+          }
+          this.shoot(u, shot);
           u.cool = 0.25;
         }
       }
@@ -186,6 +190,7 @@ function startServer(port) {
       if (!u || !m || m.t !== 'in') return;
       const clamp = v => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
       u.mx = clamp(m.x); u.mz = clamp(m.z); u.fire = m.f === true;
+      if (Number.isFinite(m.a)) u.aim = Math.atan2(Math.sin(m.a), Math.cos(m.a));
     });
     ws.on('error', () => {});
     ws.on('close', () => {

@@ -15,6 +15,7 @@ enum State { START = 0, PLAYING = 1, WON = 2, LOST = 3 };
 struct Game {
     // UI thread likhta hai, GL thread padhta hai
     std::atomic<float> moveX{0}, moveZ{0};
+    std::atomic<float> aim{0};  // camera kis taraf dekh raha hai
     std::atomic<bool> firing{false}, restart{false};
     // GL thread likhta hai, HUD padhta hai
     std::atomic<int> state{START}, hpShown{100}, radiusShown{55}, botsShown{0};
@@ -78,18 +79,18 @@ struct Game {
         if (len > 0.1f) {
             float k = 8 * dt / std::max(1.0f, len);
             move(me, mx * k, mz * k);
-            me.angle = std::atan2(mx, mz);
         }
+        me.angle = aim;
         me.cool -= dt;
         if (firing && me.cool <= 0) {
-            const Soldier* near = nullptr;
-            float best = 28;
+            // halki aim madad: sirf crosshair ke paas wale dushman par
+            float shotAngle = me.angle, best = 28;
             for (const auto& b : bots) {
                 float d = std::hypot(b.x - me.x, b.z - me.z);
-                if (d < best) { best = d; near = &b; }
+                float to = std::atan2(b.x - me.x, b.z - me.z);
+                if (d < best && std::fabs(std::remainder(to - me.angle, 6.2831853f)) < 0.15f) { best = d; shotAngle = to; }
             }
-            if (near) me.angle = std::atan2(near->x - me.x, near->z - me.z);
-            shoot(me, me.angle, true);
+            shoot(me, shotAngle, true);
             me.cool = 0.25f;
         }
         radius = std::max(8.0f, radius - dt * 0.7f);

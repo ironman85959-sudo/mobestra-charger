@@ -44,30 +44,32 @@ Mat perspective(float fovDeg, float aspect, float zNear, float zFar) {
     return r;
 }
 
-// camera (x, 14, z+13) se (x, 0, z-2) ki taraf
-Mat camera(float x, float z) {
-    const float dy = -14, dz = -15, len = std::sqrt(dy * dy + dz * dz);
-    const float fy = dy / len, fz = dz / len;
-    Mat r{};
-    r.m[0] = 1;
-    r.m[5] = -fz; r.m[9] = fy;
-    r.m[6] = -fy; r.m[10] = -fz;
-    r.m[15] = 1;
-    Mat t{};
-    t.m[0] = t.m[5] = t.m[10] = t.m[15] = 1;
-    t.m[12] = -x; t.m[13] = -14; t.m[14] = -(z + 13);
-    return multiply(r, t);
+// camera player ke peeche, yaw ki taraf dekhta hua
+Mat camera(float x, float z, float yaw) {
+    const float sy = std::sin(yaw), cy = std::cos(yaw);
+    const float ex = x - sy * 7, ey = 4.5f, ez = z - cy * 7;
+    float fx = x + sy * 6 - ex, fy = 1.2f - ey, fz = z + cy * 6 - ez;
+    const float fl = std::sqrt(fx * fx + fy * fy + fz * fz);
+    fx /= fl; fy /= fl; fz /= fl;
+    float sx = -fz, sz = fx;  // daayan = aage x upar
+    const float sl = std::sqrt(sx * sx + sz * sz);
+    sx /= sl; sz /= sl;
+    const float ux = -sz * fy, uy = sz * fx - sx * fz, uz = sx * fy;
+    Mat r{{sx, ux, -fx, 0, 0, uy, -fy, 0, sz, uz, -fz, 0,
+           -(sx * ex + sz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1}};
+    return r;
 }
 
-// 4 face: upar, saamne, bayein, dayein
-const float faces[4][12] = {
+// 5 face: upar, saamne, bayein, dayein, peeche
+const float faces[5][12] = {
     {-1, 1, -1, -1, 1, 1, 1, 1, 1, 1, 1, -1},
     {-1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1},
     {-1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1},
     {1, -1, 1, 1, -1, -1, 1, 1, -1, 1, 1, 1},
+    {1, -1, -1, -1, -1, -1, -1, 1, -1, 1, 1, -1},
 };
-const float shades[4] = {1.0f, 0.78f, 0.6f, 0.68f};
-float cube[4 * 6 * 3];
+const float shades[5] = {1.0f, 0.78f, 0.6f, 0.68f, 0.72f};
+float cube[5 * 6 * 3];
 
 void buildCube() {
     const int order[6] = {0, 1, 2, 0, 2, 3};
@@ -90,7 +92,7 @@ void box(float x, float y, float z, float w, float h, float d, unsigned color, f
     Mat mvp = multiply(viewProjection, model);
     glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
     const float r = ((color >> 16) & 255) / 255.0f, g = ((color >> 8) & 255) / 255.0f, b = (color & 255) / 255.0f;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         glUniform4f(colorLoc, r * shades[i], g * shades[i], b * shades[i], 1);
         glDrawArrays(GL_TRIANGLES, i * 6, 6);
     }
@@ -121,7 +123,7 @@ void drawOnline() {
     float camX = 0, camZ = 0;
     for (const auto& u : snap.units)
         if (u.id == snap.me) { NetUnit m = between(prevSnap, u, t); camX = m.x; camZ = m.z; }
-    viewProjection = multiply(projection, camera(camX, camZ));
+    viewProjection = multiply(projection, camera(camX, camZ, game.aim));
 
     box(0, -0.5f, 0, mapRadius * 2 + 20, 1, mapRadius * 2 + 20, 0x4F9D55);
     for (const auto& w : netWalls)
@@ -130,7 +132,7 @@ void drawOnline() {
     ring(snap.radius, 180);
     for (const auto& u : snap.units) {
         const NetUnit n = between(prevSnap, u, t);
-        soldier(Soldier{n.x, n.z, 1, n.angle}, u.id == snap.me ? 0xFFB703 : 0xD62839);
+        soldier(Soldier{n.x, n.z, 1, u.id == snap.me ? game.aim.load() : n.angle}, u.id == snap.me ? 0xFFB703 : 0xD62839);
     }
     for (const auto& k : snap.shots) box(k.x, 1.15f, k.z, 0.25f, 0.25f, 0.25f, k.mine ? 0xFFF176 : 0xFF5252);
 }
@@ -179,7 +181,7 @@ JNI(void, drawFrame)(JNIEnv*, jobject) {
     glEnableVertexAttribArray(posLoc);
     glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
     if (online) { drawOnline(); return; }
-    viewProjection = multiply(projection, camera(game.me.x, game.me.z));
+    viewProjection = multiply(projection, camera(game.me.x, game.me.z, game.aim));
 
     box(0, -0.5f, 0, 120, 1, 120, 0x4F9D55);
     for (const auto& w : game.walls) box(w.x, 1.3f, w.z, w.size, 2.6f, w.size, 0xB9815A);
@@ -190,6 +192,7 @@ JNI(void, drawFrame)(JNIEnv*, jobject) {
 }
 
 JNI(void, setMove)(JNIEnv*, jobject, jfloat x, jfloat z) { game.moveX = x; game.moveZ = z; }
+JNI(void, setAim)(JNIEnv*, jobject, jfloat yaw) { game.aim = yaw; }
 JNI(void, setFiring)(JNIEnv*, jobject, jboolean on) { game.firing = on; }
 JNI(void, restart)(JNIEnv*, jobject) { game.restart = true; }
 JNI(jint, state)(JNIEnv*, jobject) { return game.state; }
