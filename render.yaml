@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: mobestra-charger-server
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: npm install --omit=dev
+    startCommand: npm start

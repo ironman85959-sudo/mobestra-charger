@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include "game.h"
+#include "net.h"
 
 namespace {
 
@@ -12,6 +13,14 @@ GLuint program = 0;
 GLint posLoc = -1, matrixLoc = -1, colorLoc = -1;
 std::chrono::steady_clock::time_point last;
 bool hasLast = false;
+
+// online: ye sab sirf GL thread chhoota hai, neeche ke atomic HUD padhta hai
+bool online = false;
+Snapshot prevSnap, snap;
+std::vector<Wall> netWalls;
+float mapRadius = 150;
+std::chrono::steady_clock::time_point snapAt;
+std::atomic<int> netHp{100}, netAlive{0}, netRadius{150};
 
 struct Mat { float m[16]; };  // column-major, jaisa OpenGL chahta hai
 Mat projection{}, viewProjection{};
@@ -99,6 +108,33 @@ void soldier(const Soldier& u, unsigned shirt) {
     part(0.45f, 1.15f, 0.55f, 0.16f, 0.16f, 1.1f, 0x111111);
 }
 
+void ring(float radius, int posts) {
+    for (int i = 0; i < posts; i++) {
+        const float a = i * 6.283f / posts;
+        box(std::cos(a) * radius, 1.5f, std::sin(a) * radius, 0.25f, 3, 0.25f, 0x2AA8FF);
+    }
+}
+
+void drawOnline() {
+    const float age = std::chrono::duration<float>(std::chrono::steady_clock::now() - snapAt).count();
+    const float t = std::min(1.0f, age / 0.1f);  // server 10 snapshot har second bhejta hai
+    float camX = 0, camZ = 0;
+    for (const auto& u : snap.units)
+        if (u.id == snap.me) { NetUnit m = between(prevSnap, u, t); camX = m.x; camZ = m.z; }
+    viewProjection = multiply(projection, camera(camX, camZ));
+
+    box(0, -0.5f, 0, mapRadius * 2 + 20, 1, mapRadius * 2 + 20, 0x4F9D55);
+    for (const auto& w : netWalls)
+        if (std::fabs(w.x - camX) < 70 && std::fabs(w.z - camZ) < 70)
+            box(w.x, 1.3f, w.z, w.size, 2.6f, w.size, 0xB9815A);
+    ring(snap.radius, 180);
+    for (const auto& u : snap.units) {
+        const NetUnit n = between(prevSnap, u, t);
+        soldier(Soldier{n.x, n.z, 1, n.angle}, u.id == snap.me ? 0xFFB703 : 0xD62839);
+    }
+    for (const auto& k : snap.shots) box(k.x, 1.15f, k.z, 0.25f, 0.25f, 0.25f, k.mine ? 0xFFF176 : 0xFF5252);
+}
+
 }  // namespace
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_neolab_zonebattle_Native_##name
@@ -108,6 +144,8 @@ JNI(void, newGame)(JNIEnv*, jobject) {
     game.firing = false; game.restart = false;
     game.state = START;
     game.hpShown = 100; game.radiusShown = 55; game.botsShown = 0;
+    online = false;
+    netHp = 100; netAlive = 0; netRadius = 150;
 }
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) {
@@ -140,14 +178,12 @@ JNI(void, drawFrame)(JNIEnv*, jobject) {
     glUseProgram(program);
     glEnableVertexAttribArray(posLoc);
     glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
+    if (online) { drawOnline(); return; }
     viewProjection = multiply(projection, camera(game.me.x, game.me.z));
 
     box(0, -0.5f, 0, 120, 1, 120, 0x4F9D55);
     for (const auto& w : game.walls) box(w.x, 1.3f, w.z, w.size, 2.6f, w.size, 0xB9815A);
-    for (int i = 0; i < 72; i++) {
-        const float a = i / 72.0f * 6.283f;
-        box(std::cos(a) * game.radius, 1.5f, std::sin(a) * game.radius, 0.25f, 3, 0.25f, 0x2AA8FF);
-    }
+    ring(game.radius, 72);
     soldier(game.me, 0xFFB703);
     for (const auto& b : game.bots) soldier(b, 0xD62839);
     for (const auto& s : game.shots) box(s.x, 1.15f, s.z, 0.25f, 0.25f, 0.25f, s.mine ? 0xFFF176 : 0xFF5252);
@@ -160,3 +196,32 @@ JNI(jint, state)(JNIEnv*, jobject) { return game.state; }
 JNI(jint, hp)(JNIEnv*, jobject) { return game.hpShown; }
 JNI(jint, radius)(JNIEnv*, jobject) { return game.radiusShown; }
 JNI(jint, botCount)(JNIEnv*, jobject) { return game.botsShown; }
+
+// server se map aaya: har deewar ke 3 number (x, z, size)
+JNI(void, joinWorld)(JNIEnv* env, jobject, jfloatArray data, jfloat radius) {
+    const jsize n = env->GetArrayLength(data);
+    std::vector<float> v(n);
+    env->GetFloatArrayRegion(data, 0, n, v.data());
+    netWalls.clear();
+    for (jsize i = 0; i + 2 < n; i += 3) netWalls.push_back({v[i], v[i + 1], v[i + 2]});
+    mapRadius = radius;
+    snap = Snapshot{}; prevSnap = Snapshot{};
+    netHp = 100; netAlive = 50; netRadius = static_cast<int>(radius);
+    online = true;
+}
+
+JNI(void, snapshot)(JNIEnv* env, jobject, jbyteArray data) {
+    const jsize n = env->GetArrayLength(data);
+    std::vector<uint8_t> v(n);
+    env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(v.data()));
+    Snapshot next;
+    if (!parseSnapshot(v.data(), v.size(), next)) return;
+    prevSnap = std::move(snap);
+    snap = std::move(next);
+    snapAt = std::chrono::steady_clock::now();
+    netHp = snap.hp; netAlive = snap.alive; netRadius = static_cast<int>(snap.radius);
+}
+
+JNI(jint, netHp)(JNIEnv*, jobject) { return netHp; }
+JNI(jint, netAlive)(JNIEnv*, jobject) { return netAlive; }
+JNI(jint, netRadius)(JNIEnv*, jobject) { return netRadius; }
