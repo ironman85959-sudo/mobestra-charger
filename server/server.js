@@ -166,7 +166,8 @@ class Room {
       move(u, u.mx * k, u.mz * k);
     }
     u.angle = u.aim;
-    this.loot = this.loot.filter(item => !(dist(u, item) < 1.2 && take(u, item)));
+    this.loot = this.loot.filter(item => !((item.type === W.AMMO || item.type === W.HEALTH ? dist(u, item) < 1.2 : u.pick > 0 && dist(u, item) < 2) && take(u, item)));
+    u.pick = Math.max(0, (u.pick || 0) - TICK);
     if (u.healing > 0) {
       u.healing -= TICK;
       if (u.healing <= 0) { u.hp = Math.min(100, u.hp + 60); u.meds--; u.healing = 0; }
@@ -174,11 +175,11 @@ class Room {
     if (u.fire && u.healing <= 0 && u.cool <= 0 && u.ammo > 0) {
       const weapon = W.WEAPONS[u.weapon];
       // halki aim madad: sirf crosshair ke paas wale dushman par
-      let shot = u.angle, best = 28;
+      let shot = u.angle, best = 35;
       for (const o of alive) {
         if (o === u || this.mates(u, o)) continue;
         const d = dist(u, o), to = Math.atan2(o.x - u.x, o.z - u.z);
-        if (d < best && Math.abs(Math.atan2(Math.sin(to - u.angle), Math.cos(to - u.angle))) < 0.15) { best = d; shot = to; }
+        if (d < best && Math.abs(Math.atan2(Math.sin(to - u.angle), Math.cos(to - u.angle))) < 0.35) { best = d; shot = to; }
       }
       this.shoot(u, shot, weapon, weapon.damage);
       u.cool = weapon.cool;
@@ -214,10 +215,11 @@ class Room {
         if (inWall(s.x, s.z, 0)) { s.life = 0; break; }
         const victim = alive.find(u => u !== s.owner && u.hp > 0 && !this.mates(u, s.owner) && dist(u, s) < BODY[u.stance]);
         if (victim) {
-          const kill = victim.hp <= s.damage;
-          victim.hp -= s.damage;
+          const dmg = s.owner.ws && Math.random() < 0.2 ? s.damage * 2 : s.damage; // headshot
+          const kill = victim.hp <= dmg;
+          victim.hp -= dmg;
           s.life = 0;
-          if (s.owner.ws) send(s.owner.ws, { t: 'hit', x: +victim.x.toFixed(2), z: +victim.z.toFixed(2), d: s.damage, k: kill });
+          if (s.owner.ws) send(s.owner.ws, { t: 'hit', x: +victim.x.toFixed(2), z: +victim.z.toFixed(2), d: dmg, k: kill });
         }
       }
     }
@@ -316,6 +318,7 @@ function startServer(port) {
       if (!room) return;
       if (m.t === 'start') { if (room.code && !room.started && room.host === ws) room.start(); return; }
       const u = ws.unit;
+      if (u && m.t === 'pick') { u.pick = 0.5; return; }
       if (u && m.t === 'switch') return switchGun(u);
       if (u && m.t === 'heal') { if (u.healing <= 0 && u.meds > 0 && u.hp < 100) u.healing = 3; return; }
       if (!u || m.t !== 'in') return;

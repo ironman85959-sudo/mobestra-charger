@@ -65,6 +65,7 @@ object Native {
     external fun joinWorld(crates: FloatArray, houses: FloatArray, props: FloatArray, areas: FloatArray, radius: Float)
     external fun setStance(stance: Int)
     external fun useMed()
+    external fun pickUp()
     external fun meds(): Int
     external fun heal(): Int
     external fun myX(): Float
@@ -193,6 +194,8 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
 
     fun switchGun() { socket?.send("{\"t\":\"switch\"}") }
 
+    fun pick() { socket?.send("{\"t\":\"pick\"}") }
+
     fun heal() { socket?.send("{\"t\":\"heal\"}") }
 
     fun startMatch() { socket?.send("{\"t\":\"start\"}") }
@@ -278,6 +281,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private var markAt = 0L
 
     private fun medSpot() = floatArrayOf(unit * 5.4f, height - unit * 1.3f, unit * 0.8f)
+    private fun pickSpot() = floatArrayOf(width - unit * 6.4f, height - unit * 4.2f, unit * 0.75f)
     private fun sitSpot() = floatArrayOf(width - unit * 4.7f, height - unit * 3.5f, unit * 0.65f)
     private fun lieSpot() = floatArrayOf(width - unit * 6.3f, height - unit * 2.2f, unit * 0.65f)
 
@@ -330,7 +334,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
             paint.textSize = unit * (if (d.kill) 0.75f else 0.6f)
             paint.color = if (d.kill) 0xFFFF4D4D.toInt() else 0xFFFFE066.toInt()
             paint.setShadowLayer(5f, 0f, 2f, Color.BLACK)
-            canvas.drawText(if (d.kill) "${d.amount}  KILL!" else "${d.amount}", at[0] * width, at[1] * height, paint)
+            canvas.drawText((if (d.amount > 20) "HEADSHOT " else "") + (if (d.kill) "${d.amount}  KILL!" else "${d.amount}"), at[0] * width, at[1] * height, paint)
             paint.clearShadowLayer()
         }
         if (now - markAt < 180) {  // hit marker
@@ -446,6 +450,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
         round(canvas, gunSpot(), if (more) 0xCC1D7CF2.toInt() else 0x66101828, "BADLO")
         round(canvas, sitSpot(), if (net.stance == 1) 0xEEFFB703.toInt() else 0x99101828.toInt(), "BAITHO")
         round(canvas, lieSpot(), if (net.stance == 2) 0xEEFFB703.toInt() else 0x99101828.toInt(), "LETO")
+        round(canvas, pickSpot(), 0xCC3D4F5C.toInt(), "UTHAO")
         val meds = Native.meds()
         round(canvas, medSpot(), if (meds > 0) 0xCC168F80.toInt() else 0x66101828, "MEDKIT $meds")
         val healing = Native.heal()
@@ -499,6 +504,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
             when {
                 px > width - unit * 1.7f && py < unit * 1.4f -> { quit(); return true }
                 hit(medSpot(), px, py) -> if (net.mode == Mode.ONLINE) net.heal() else Native.useMed()
+                hit(pickSpot(), px, py) -> if (net.mode == Mode.ONLINE) net.pick() else Native.pickUp()
                 hit(sitSpot(), px, py) -> setStance(if (net.stance == 1) 0 else 1)
                 hit(lieSpot(), px, py) -> setStance(if (net.stance == 2) 0 else 2)
                 hit(scopeSpot(), px, py) -> setScope(!scope)

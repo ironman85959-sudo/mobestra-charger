@@ -19,7 +19,7 @@ struct Game {
     std::atomic<float> moveX{0}, moveZ{0}, aim{0};
     std::atomic<bool> firing{false}, restart{false}, switchGun{false};
     std::atomic<int> skin{0}, stance{0};
-    std::atomic<bool> useMed{false};
+    std::atomic<bool> useMed{false}, pickUp{false};
     std::atomic<int> medsShown{1}, healShown{0};
     std::atomic<float> myX{0}, myZ{0};
     std::atomic<int> ownedShown{1};
@@ -180,8 +180,10 @@ struct Game {
         if (switchGun.exchange(false))
             for (int k = 1; k <= 3; k++)
                 if (owned & (1 << ((weapon + k) % 3))) { weapon = (weapon + k) % 3; break; }
+        const bool pick = pickUp.exchange(false);
         loot.erase(std::remove_if(loot.begin(), loot.end(), [&](const Loot& l) {
-            return std::hypot(l.x - me.x, l.z - me.z) < 1.2f && take(l);
+            const float d = std::hypot(l.x - me.x, l.z - me.z);
+            return (l.type >= AMMO ? d < 1.2f : pick && d < 2) && take(l);
         }), loot.end());
 
         me.cool -= dt;
@@ -189,11 +191,11 @@ struct Game {
             me.flash = 0.08f;
             const Weapon& w = WEAPONS[weapon];
             // halki aim madad: sirf crosshair ke paas wale dushman par
-            float shotAngle = me.angle, best = 28;
+            float shotAngle = me.angle, best = 35;
             for (const auto& b : bots) {
                 float d = std::hypot(b.x - me.x, b.z - me.z);
                 float to = std::atan2(b.x - me.x, b.z - me.z);
-                if (d < best && std::fabs(std::remainder(to - me.angle, 6.2831853f)) < 0.15f) { best = d; shotAngle = to; }
+                if (d < best && std::fabs(std::remainder(to - me.angle, 6.2831853f)) < 0.35f) { best = d; shotAngle = to; }
             }
             shoot(me, shotAngle, true, w, w.damage);
             me.cool = w.cool;
@@ -227,9 +229,10 @@ struct Game {
                 if (s.mine) {
                     for (auto& b : bots)
                         if (std::hypot(s.x - b.x, s.z - b.z) < 0.8f) {
-                            const bool kill = b.hp > 0 && b.hp <= s.damage;
-                            b.hp -= s.damage; s.life = 0;
-                            hits.push_back({b.x, b.z, s.damage, kill});
+                            const float dmg = random01() < 0.2f ? s.damage * 2 : s.damage;  // headshot
+                            const bool kill = b.hp > 0 && b.hp <= dmg;
+                            b.hp -= dmg; s.life = 0;
+                            hits.push_back({b.x, b.z, dmg, kill});
                             break;
                         }
                 } else if (std::hypot(s.x - me.x, s.z - me.z) < BODY[me.stance]) { me.hp -= s.damage; s.life = 0; }

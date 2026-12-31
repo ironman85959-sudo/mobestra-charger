@@ -89,9 +89,9 @@ void setCamera(float x, float z, float yaw, bool inside) {
         return;
     }
     // thoda daayein kandhe ke upar se, taaki + ke aage apna sir na aaye
-    const float back = inside ? 3.6f : 6.0f, side = 0.9f, rx = -c * side, rz = s * side;
+    const float back = inside ? 2.2f : 6.0f, side = 0.9f, rx = -c * side, rz = s * side;
     viewProjection = multiply(perspective(55, 0.5f, 220),
-                              lookAt(x - s * back + rx, inside ? 6.2f : 3.9f, z - c * back + rz,
+                              lookAt(x - s * back + rx, inside ? 2.8f : 3.9f, z - c * back + rz,
                                      x + s * 6 + rx, 1.2f, z + c * 6 + rz));
 }
 
@@ -402,7 +402,7 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
              const std::vector<Prop>& props, const std::vector<Area>& areas) {
     terrain(px, pz, size, areas);
     for (const auto& h : houses)
-        if (std::fabs(h.x - px) < 70 && std::fabs(h.z - pz) < 70) house(h, !insideHouse(h, px, pz));
+        if (std::fabs(h.x - px) < 70 && std::fabs(h.z - pz) < 70) house(h, true);
     for (const auto& c : crates)
         if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) surface(3, true), model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, 4, c.d / 0.46f, 0xC48A52);
     surface(-1);
@@ -591,6 +591,7 @@ JNI(jint, weapon)(JNIEnv*, jobject) { return online ? netWeapon.load() : game.we
 JNI(jint, ammo)(JNIEnv*, jobject) { return online ? netAmmo.load() : game.ammoShown.load(); }
 JNI(jint, owned)(JNIEnv*, jobject) { return online ? netOwned.load() : game.ownedShown.load(); }
 JNI(void, setStance)(JNIEnv*, jobject, jint stance) { game.stance = stance; }
+JNI(void, pickUp)(JNIEnv*, jobject) { game.pickUp = true; }
 JNI(void, useMed)(JNIEnv*, jobject) { game.useMed = true; }
 JNI(jint, meds)(JNIEnv*, jobject) { return online ? netMeds.load() : game.medsShown.load(); }
 JNI(jint, heal)(JNIEnv*, jobject) { return online ? netHeal.load() : game.healShown.load(); }
