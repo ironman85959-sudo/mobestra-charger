@@ -12,3 +12,4 @@
 `tools/make_models.py <folder>`: folder me `moorfall-assets/`, `tilakverse-assets/` (upar wale repo) aur `sky.hdr` rakho.
 `tools/base_models.bin`: ghar ke tukde, bandook, tambu jaise purane models (Kenney, KayKit, Quaternius).
 `sh tools/shot/run.sh`: bina phone ke game ke screenshot.
+- SMG, sniper, chaaku aur scope: Quaternius Ultimate Gun Pack (tools/make_guns.py -> app/src/main/assets/guns.bin)

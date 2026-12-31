@@ -47,6 +47,7 @@ import kotlin.math.sin
 object Native {
     init { System.loadLibrary("zonebattle") }
     external fun loadModels(data: ByteArray)
+    external fun loadGuns(data: ByteArray)
     external fun newGame()
     external fun surfaceCreated()
     external fun setTextures(ids: IntArray)
@@ -81,11 +82,13 @@ object Native {
     external fun netRadius(): Int
     external fun weapon(): Int
     external fun ammo(): Int
-    external fun owned(): Int
+    external fun slots(): Int
+    external fun current(): Int
+    external fun nearby(): Int
     external fun setScope(on: Boolean)
     external fun setSkin(skin: Int)
     external fun setQuality(level: Int)
-    external fun switchGun()
+    external fun selectSlot(slot: Int)
 }
 
 class Place(val name: String, val x: Float, val z: Float)
@@ -199,7 +202,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
         })
     }
 
-    fun switchGun() { socket?.send("{\"t\":\"switch\"}") }
+    fun select(slot: Int) { socket?.send("{\"t\":\"switch\",\"s\":$slot}") }
 
     fun jump() { socket?.send("{\"t\":\"jump\"}") }
 
@@ -223,7 +226,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
                 show(Mode.LOBBY, if (code.isEmpty()) "$players player. ${m.optInt("seconds")}s me shuru" else "$players / 8 dost aa gaye")
             }
             "welcome" -> {
-                if (m.optInt("v") != 6) { end("Server purana hai, thodi der baad try karo"); return }
+                if (m.optInt("v") != 7) { end("Server purana hai, thodi der baad try karo"); return }
                 kills = 0
                 val crates = numbers(m.getJSONArray("walls"), 3)
                 val houses = numbers(m.getJSONArray("houses"), 2)
@@ -275,7 +278,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private var heardGun = -1
     private var heardClip = 0
     private var heardReload = 0
-    private var heardOwned = 0
+    private var heardSlots = 0
     private var heardMark = 0L
     private val painter = HudPainter()
     private val state = HudState()
@@ -349,11 +352,13 @@ class Hud(context: Context, private val net: Online) : View(context) {
         effects(canvas)
         state.hurt = now - hurtAt < 350
         state.marker = if (now - markAt < 180) markKind else 0
-        state.gun = Native.weapon().coerceIn(0, 2)
+        state.gun = Native.weapon().coerceIn(0, 5)
         state.clip = Native.ammo()
         state.reserve = Native.reserve()
         state.reload = Native.reloading()
-        state.owned = Native.owned()
+        state.slots = Native.slots()
+        state.cur = Native.current().coerceIn(0, 3)
+        state.near = Native.nearby()
         state.meds = Native.meds()
         state.heal = Native.heal()
         state.left = if (offline) Native.botCount() else Native.netAlive()
@@ -380,9 +385,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private fun hear() {
         if (heardGun == state.gun && state.clip < heardClip) sounds.shot(state.gun)
         if (state.reload > 0 && heardReload == 0) sounds.reload()
-        if (heardGun >= 0 && state.owned and heardOwned.inv() != 0) sounds.pickup()
+        if (heardGun >= 0 && state.slots != heardSlots) sounds.pickup()
         if (markAt > heardMark) { heardMark = markAt; sounds.hit() }
-        heardGun = state.gun; heardClip = state.clip; heardReload = state.reload; heardOwned = state.owned
+        heardGun = state.gun; heardClip = state.clip; heardReload = state.reload; heardSlots = state.slots
     }
 
     fun releaseAll() {
@@ -421,8 +426,12 @@ class Hud(context: Context, private val net: Online) : View(context) {
                 Key.SIT -> setStance(if (net.stance == 1) 0 else 1)
                 Key.LIE -> setStance(if (net.stance == 2) 0 else 2)
                 Key.SCOPE -> setScope(!scope)
-                Key.GUN -> if (online) net.switchGun() else Native.switchGun()
+                Key.SLOT1, Key.SLOT2, Key.SLOT3, Key.SLOT4 -> {
+                    val slot = pressed(px, py)!!.ordinal - Key.SLOT1.ordinal
+                    if (online) net.select(slot) else Native.selectSlot(slot)
+                }
                 Key.FIRE -> {
+                    if (Native.weapon() == 5) sounds.swing()
                     fireId = e.getPointerId(i)
                     if (lookId < 0) { lookId = fireId; lookX = px; lookY = py }
                 }
@@ -433,7 +442,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
         // ungli khiskao to camera ghoomta hai, upar-neeche bhi (scope me dheere)
         val look = e.findPointerIndex(lookId)
         if (look >= 0) {
-            val feel = (if (scope) Settings.scope else Settings.look) / 100f
+            // zyada zoom = dheema ghoomna
+            val zoom = floatArrayOf(0.8f, 0.7f, 0.55f, 0.32f, 0.18f)[state.scopeLevel]
+            val feel = (if (scope) Settings.scope / 100f * zoom / 0.55f else Settings.look / 100f)
             yaw -= (e.getX(look) - lookX) / width * (if (scope) 1.4f else 4f) * feel
             net.pitch = (net.pitch - (e.getY(look) - lookY) / height * (if (scope) 0.6f else 1.6f) * feel).coerceIn(-0.6f, 0.5f)
             lookX = e.getX(look)
@@ -475,6 +486,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Native.loadModels(assets.open("models.bin").use { it.readBytes() })
+        Native.loadGuns(assets.open("guns.bin").use { it.readBytes() })
         Native.newGame()
         Native.setAim(PI.toFloat(), -0.04f)
         Settings.load(this)

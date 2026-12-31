@@ -76,32 +76,26 @@ function move(u, dx, dz) {
   u.moving = u.x !== x || u.z !== z;
 }
 
-// loot uthao; true = zameen se hata do
-function take(u, item) {
+// loot uthao; true = zameen se hata do. drops = jo haath se chhoota
+function take(u, item, drops = []) {
   if (item.type === W.HEALTH) {
     if (u.meds >= 3) return false;
     u.meds++;
-  } else if (W.ammoGun(item.type) >= 0) {
-    const g = W.ammoGun(item.type);
-    if (u.ammo[g] >= W.AMMO_MAX[g]) return false;
-    u.ammo[g] = Math.min(W.AMMO_MAX[g], u.ammo[g] + W.AMMO_PACK[g]);
-  } else {
-    const rank = [0, 2, 1];
-    if (u.owned & (1 << item.type)) return false;
-    u.owned |= 1 << item.type;
-    u.clip[item.type] = W.MAG[item.type];
-    if (rank[item.type] > rank[u.weapon]) { u.weapon = item.type; u.reload = 0; }
-    u.ammo[item.type] = Math.min(W.AMMO_MAX[item.type], u.ammo[item.type] + W.AMMO_PACK[item.type]);
+    return true;
   }
+  const before = u.bag.cur, held = u.bag.gun[before];
+  if (!W.takeInto(u.bag, item.type, drops)) return false;
+  if (u.bag.cur !== before || u.bag.gun[u.bag.cur] !== held) u.reload = 0;
   return true;
 }
 
-function switchGun(u) {
-  for (let k = 1; k <= 3; k++) {
-    const next = (u.weapon + k) % 3;
-    if (u.owned & (1 << next)) { u.weapon = next; u.reload = 0; return; }
-  }
+function select(u, slot) {
+  if (!Number.isInteger(slot) || slot < 0 || slot > 3 || slot === u.bag.cur || u.bag.gun[slot] < 0) return;
+  u.bag.cur = slot;
+  u.reload = 0;
+  u.cool = 0.35;
 }
+const weaponOf = u => u.bag ? u.bag.gun[u.bag.cur] : W.PISTOL;
 
 class Room {
   constructor(code = null) {
@@ -136,9 +130,9 @@ class Room {
           if (!inWall(p.x, p.z, 0.5)) { spot = p; break; }
         }
       }
-      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: [24, 0, 0], clip: [W.MAG[0], 0, 0], pitch: -0.04, jump: 0, reload: 0, picking: 0, dead: 0, pick: 0, moving: false,
+      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, bag: W.newBag(), pitch: -0.04, jump: 0, reload: 0, picking: 0, dead: 0, pick: 0, moving: false,
         skin: ws ? ws.skin : Math.floor(Math.random() * 5), meds: 1, healing: 0, stance: 0, flash: 0 };
-      if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, v: 6, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
+      if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, v: 7, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
       this.units.push(u);
     }
   }
@@ -163,7 +157,7 @@ class Room {
       if (u.ws) send(u.ws, { t: 'hit', x: +victim.x.toFixed(2), z: +victim.z.toFixed(2), d, k: kill, h: head });
     }
     const dx = ex - u.x, dy = ey - fromY, dz = ez - u.z, len = Math.hypot(dx, dy, dz);
-    if (len > 0.5) this.shots.push({ x: u.x, y: fromY, z: u.z, vx: dx / len * TRACER, vy: dy / len * TRACER, vz: dz / len * TRACER, owner: u, life: len * open / TRACER });
+    if (len > 0.5 && range > 3) this.shots.push({ x: u.x, y: fromY, z: u.z, vx: dx / len * TRACER, vy: dy / len * TRACER, vz: dz / len * TRACER, owner: u, life: len * open / TRACER });
   }
 
   think(u, alive) {
@@ -200,32 +194,41 @@ class Room {
       move(u, u.mx * k, u.mz * k);
     }
     u.angle = u.aim;
+    let wanted = null, near = 2;
+    if (u.pick > 0)
+      for (const item of this.loot)
+        if (W.lootGun(item.type) >= 0 && dist(u, item) < near) { near = dist(u, item); wanted = item; }
+    const dropped = [];
     this.loot = this.loot.filter(item => {
-      const auto = item.type >= W.AMMO;
-      if (!(auto ? dist(u, item) < 1.2 : u.pick > 0 && dist(u, item) < 2) || !take(u, item)) return true;
-      if (!auto) u.picking = W.PICK_TIME;
+      const auto = W.lootGun(item.type) < 0;
+      if (!(auto ? dist(u, item) < 1.2 : item === wanted)) return true;
+      const drops = [];
+      if (!take(u, item, drops)) return true;
+      for (const type of drops) dropped.push({ type, x: u.x + Math.sin(u.angle) * 1.5, z: u.z + Math.cos(u.angle) * 1.5 });
+      if (!auto) { u.picking = W.PICK_TIME; u.pick = 0; }
       return false;
     });
+    this.loot.push(...dropped);
     u.pick = Math.max(0, u.pick - TICK);
     if (u.healing > 0) {
       u.healing -= TICK;
       if (u.healing <= 0) { u.hp = Math.min(100, u.hp + 60); u.meds--; u.healing = 0; }
     }
-    const g = u.weapon;
+    const bag = u.bag, slot = bag.cur, g = bag.gun[slot], kind = W.AMMO_KIND[g], blade = g === W.G_KNIFE;
     if (u.reload > 0) {
       u.reload -= TICK;
       if (u.reload <= 0) {
-        const add = Math.min(W.MAG[g] - u.clip[g], u.ammo[g]);
-        u.clip[g] += add; u.ammo[g] -= add; u.reload = 0;
+        const add = Math.min(W.MAG[g] - bag.clip[slot], bag.ammo[kind]);
+        bag.clip[slot] += add; bag.ammo[kind] -= add; u.reload = 0;
       }
-    } else if ((u.wantReload || u.clip[g] === 0) && u.clip[g] < W.MAG[g] && u.ammo[g] > 0) u.reload = W.RELOAD_TIME[g];
+    } else if (!blade && (u.wantReload || bag.clip[slot] === 0) && bag.clip[slot] < W.MAG[g] && bag.ammo[kind] > 0) u.reload = W.RELOAD_TIME[g];
     u.wantReload = false;
-    if (u.fire && u.healing <= 0 && u.reload <= 0 && u.cool <= 0 && u.clip[g] > 0) {
-      const weapon = W.WEAPONS[g];
+    if (u.fire && u.healing <= 0 && u.reload <= 0 && u.cool <= 0 && (blade || bag.clip[slot] > 0)) {
+      const weapon = W.WEAPONS[g], side0 = blade ? 0 : undefined;
       u.flash = 0.15;
       // bahut halki aim madad: sirf daayein-bayein
-      let yaw = u.angle, best = 0.04;
-      const straight = W.aimRay(u.x, 0, u.z, yaw, 0, u.stance);
+      let yaw = u.angle, best = blade ? 0.6 : 0.04;
+      const straight = W.aimRay(u.x, 0, u.z, yaw, 0, u.stance, side0);
       for (const o of alive) {
         if (o === u || o.hp <= 0 || this.mates(u, o) || dist(u, o) > weapon.range) continue;
         const to = Math.atan2(o.x - straight.x, o.z - straight.z) - u.angle, off = Math.atan2(Math.sin(to), Math.cos(to));
@@ -233,11 +236,11 @@ class Room {
       }
       for (let i = 0; i < weapon.pellets; i++) {
         const side = i - (weapon.pellets - 1) / 2;
-        const ray = W.aimRay(u.x, W.jumpHeight(u.jump), u.z, yaw + side * weapon.spread, u.pitch + (i % 2 ? 0.5 : -0.5) * weapon.spread, u.stance);
+        const ray = W.aimRay(u.x, W.jumpHeight(u.jump), u.z, yaw + side * weapon.spread, (blade ? -0.2 : u.pitch) + (i % 2 ? 0.5 : -0.5) * weapon.spread, u.stance, side0);
         this.bullet(u, ray, alive, weapon.range, weapon.damage);
       }
       u.cool = weapon.cool;
-      u.clip[g]--;
+      if (!blade) bag.clip[slot]--;
     }
   }
 
@@ -289,21 +292,23 @@ class Room {
       const units = this.units.filter(u => u.dead < W.DEAD_TIME && dist(u, me) < VIEW);
       const shots = this.shots.filter(s => dist(s, me) < VIEW).slice(0, 255);
       const loot = this.loot.filter(l => dist(l, me) < VIEW).slice(0, 255);
-      const b = Buffer.alloc(15 + units.length * 10 + shots.length * 6 + loot.length * 5);
-      let o = b.writeUInt8(5, 0);
+      const b = Buffer.alloc(19 + units.length * 10 + shots.length * 6 + loot.length * 5);
+      let o = b.writeUInt8(7, 0);
       o = b.writeUInt16LE(Math.round(this.radius * 100), o);
-      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.clip[me.weapon], me.ammo[me.weapon], me.owned, me.meds, me.healing > 0 ? Math.floor((1 - me.healing / 3) * 100) + 1 : 0, units.length]) o = b.writeUInt8(v, o);
+      const bag = me.bag, kind = W.AMMO_KIND[weaponOf(me)];
+      const slots = bag.gun.map((g, i) => (g + 1) | (bag.scope[i] << 4));
+      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, weaponOf(me), bag.clip[bag.cur], kind < 0 ? 0 : bag.ammo[kind], bag.cur, ...slots, me.meds, me.healing > 0 ? Math.floor((1 - me.healing / 3) * 100) + 1 : 0, units.length]) o = b.writeUInt8(v, o);
       const at = p => { o = b.writeInt16LE(Math.round(p.x * 100), o); o = b.writeInt16LE(Math.round(p.z * 100), o); };
       const part = (timeLeft, total) => Math.max(0, Math.min(31, Math.floor((1 - timeLeft / total) * 32)));
       for (const u of units) {
         o = b.writeUInt8(u.id, o);
         at(u);
         o = b.writeUInt8(Math.round((u.angle / (Math.PI * 2)) * 256) & 255, o);
-        o = b.writeUInt8(u.weapon | (this.mates(u, me) ? 4 : 0) | (u.moving ? 8 : 0) | (u.skin << 4) | (u.flash > 0 ? 128 : 0), o);
-        o = b.writeUInt8(u.stance, o);
+        o = b.writeUInt8((this.mates(u, me) ? 4 : 0) | (u.moving ? 8 : 0) | (u.skin << 4) | (u.flash > 0 ? 128 : 0), o);
+        o = b.writeUInt8(u.stance | (weaponOf(u) << 2), o);
         o = b.writeUInt8(Math.round(W.jumpHeight(u.jump) * 100), o);
         const act = u.hp <= 0 ? W.DEAD | (part(1 - Math.min(1, u.dead), 1) << 3)
-          : u.reload > 0 ? W.RELOADING | (part(u.reload, W.RELOAD_TIME[u.weapon]) << 3)
+          : u.reload > 0 ? W.RELOADING | (part(u.reload, W.RELOAD_TIME[weaponOf(u)]) << 3)
           : u.picking > 0 ? W.PICKING | (part(u.picking, W.PICK_TIME) << 3) : 0;
         o = b.writeUInt8(act, o);
       }
@@ -372,7 +377,7 @@ function startServer(port) {
       if (m.t === 'start') { if (room.code && !room.started && room.host === ws) room.start(); return; }
       const u = ws.unit;
       if (u && m.t === 'pick') { u.pick = 0.5; return; }
-      if (u && m.t === 'switch') return switchGun(u);
+      if (u && m.t === 'switch') return select(u, m.s);
       if (u && m.t === 'reload') { u.wantReload = true; return; }
       if (u && m.t === 'jump') { if (u.hp > 0 && u.jump <= 0 && u.stance === 0 && u.healing <= 0) u.jump = W.JUMP_TIME; return; }
       if (u && m.t === 'heal') { if (u.healing <= 0 && u.meds > 0 && u.hp < 100) u.healing = 3; return; }
@@ -408,5 +413,5 @@ function startServer(port) {
   return server;
 }
 
-module.exports = { startServer, Room, take, switchGun, inWall };
+module.exports = { startServer, Room, take, select, inWall };
 if (require.main === module) startServer(process.env.PORT || 10000);

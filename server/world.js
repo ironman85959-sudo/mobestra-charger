@@ -1,14 +1,59 @@
 // Ghar, loot aur bandookein. app/src/main/cpp/world.h se hamesha milna chahiye.
-const PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO_S = 6, LOOT_TYPES = 7;
-// har bandook ki apni goliyan (AMMO = pistol wali)
-const AMMO_MAX = [60, 120, 30], AMMO_PACK = [12, 30, 8];
-const ammoGun = type => type === AMMO ? PISTOL : type === AMMO_R ? RIFLE : type === AMMO_S ? SHOTGUN : -1;
+const PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO_S = 6,
+  SMG = 7, SNIPER = 8, AMMO_SN = 9, SCOPE_RED = 10, SCOPE_2X = 11, SCOPE_4X = 12, SCOPE_8X = 13, LOOT_TYPES = 14;
+const G_SMG = 3, G_SNIPER = 4, G_KNIFE = 5;
 const WEAPONS = [
   { damage: 20, cool: 0.35, range: 38, pellets: 1, spread: 0 },
   { damage: 18, cool: 0.15, range: 42, pellets: 1, spread: 0 },
   { damage: 12, cool: 0.9, range: 16, pellets: 5, spread: 0.045 },
+  { damage: 14, cool: 0.09, range: 30, pellets: 1, spread: 0 },
+  { damage: 75, cool: 1.5, range: 60, pellets: 1, spread: 0 },
+  { damage: 40, cool: 0.6, range: 2.4, pellets: 1, spread: 0 },
 ];
-const MAG = [12, 30, 6], RELOAD_TIME = [1.4, 2.0, 2.4];
+const MAG = [12, 30, 6, 25, 5, 0], RELOAD_TIME = [1.4, 2.0, 2.4, 1.6, 2.8, 0];
+const AMMO_KIND = [0, 1, 2, 0, 3, -1], AMMO_MAX = [150, 120, 30, 20], AMMO_PACK = [30, 30, 8, 5];
+const SCOPE_FITS = [0, 7, 1, 3, 14, 0];
+const ammoKind = type => type === AMMO ? 0 : type === AMMO_R ? 1 : type === AMMO_S ? 2 : type === AMMO_SN ? 3 : -1;
+const lootGun = type => type <= SHOTGUN ? type : type === SMG ? G_SMG : type === SNIPER ? G_SNIPER : -1;
+const gunLoot = gun => gun <= SHOTGUN ? gun : gun === G_SMG ? SMG : SNIPER;
+
+// jhola (world.h ka Arsenal)
+const newBag = () => ({ gun: [-1, -1, PISTOL, G_KNIFE], scope: [0, 0, 0, 0], clip: [0, 0, MAG[PISTOL], 0], ammo: [36, 0, 0, 0], cur: 2 });
+function takeInto(bag, type, drops) {
+  const kind = ammoKind(type);
+  if (kind >= 0) {
+    if (bag.ammo[kind] >= AMMO_MAX[kind]) return false;
+    bag.ammo[kind] = Math.min(AMMO_MAX[kind], bag.ammo[kind] + AMMO_PACK[kind]);
+    return true;
+  }
+  if (type >= SCOPE_RED) {
+    const level = type - SCOPE_RED + 1;
+    for (const slot of [bag.cur, 0, 1, 2]) {
+      const gun = bag.gun[slot];
+      if (gun < 0 || !(SCOPE_FITS[gun] & (1 << (level - 1))) || bag.scope[slot] >= level) continue;
+      if (bag.scope[slot]) drops.push(SCOPE_RED + bag.scope[slot] - 1);
+      bag.scope[slot] = level;
+      return true;
+    }
+    return false;
+  }
+  const g = lootGun(type);
+  if (g < 0) return false;
+  let slot = 2;
+  if (g === PISTOL) { if (bag.gun[2] >= 0) return false; }
+  else {
+    if (bag.gun[0] === g || bag.gun[1] === g) return false;
+    slot = bag.gun[0] < 0 ? 0 : bag.gun[1] < 0 ? 1 : bag.cur < 2 ? bag.cur : 0;
+  }
+  if (bag.gun[slot] >= 0) drops.push(gunLoot(bag.gun[slot]));
+  if (bag.scope[slot] && !(SCOPE_FITS[g] & (1 << (bag.scope[slot] - 1)))) { drops.push(SCOPE_RED + bag.scope[slot] - 1); bag.scope[slot] = 0; }
+  bag.gun[slot] = g;
+  bag.clip[slot] = MAG[g];
+  const k = AMMO_KIND[g];
+  bag.ammo[k] = Math.min(AMMO_MAX[k], bag.ammo[k] + AMMO_PACK[k]);
+  if (bag.cur >= 2) bag.cur = slot;
+  return true;
+}
 const JUMP_TIME = 0.7, JUMP_HEIGHT = 0.8, PICK_TIME = 0.7, DEAD_TIME = 3, HEAD_BONUS = 2.5;
 const RELOADING = 1, PICKING = 2, DEAD = 3;
 const jumpHeight = left => left <= 0 ? 0 : 4 * JUMP_HEIGHT * (1 - left / JUMP_TIME) * (left / JUMP_TIME);
@@ -169,6 +214,6 @@ for (let i = 0, placed = 0; i < 4000 && placed < 260; i++) {
   placed++;
 }
 
-module.exports = { CITY_BUILDINGS, CITY_CARS, CITY_LOOT, CITY_SOLIDS, BRIDGES, inCity, cityClear, bridgeWaypoint, PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, AMMO_MAX, AMMO_PACK, ammoGun, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID, PROP_TALL,
+module.exports = { newBag, takeInto, lootGun, ammoKind, AMMO_KIND, AMMO_MAX, AMMO_PACK, SCOPE_FITS, G_SMG, G_SNIPER, G_KNIFE, SMG, SNIPER, AMMO_SN, SCOPE_RED, SCOPE_2X, SCOPE_4X, SCOPE_8X,  CITY_BUILDINGS, CITY_CARS, CITY_LOOT, CITY_SOLIDS, BRIDGES, inCity, cityClear, bridgeWaypoint, PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID, PROP_TALL,
   MAG, RELOAD_TIME, JUMP_TIME, PICK_TIME, DEAD_TIME, HEAD_BONUS, RELOADING, PICKING, DEAD, jumpHeight, HOUSE_W, HOUSE_D, HOUSE_WALLS, HOUSE_ITEMS,
   PIVOT_H, aimRay, hitBody, clearPath };

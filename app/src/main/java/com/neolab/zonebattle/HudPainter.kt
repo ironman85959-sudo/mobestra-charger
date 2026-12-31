@@ -13,16 +13,20 @@ import kotlin.math.sin
 
 /** HUD jo kuch dikhata hai. Painter sirf isse padhta hai. */
 class HudState {
-    var hp = 100; var gun = 0; var clip = 12; var reserve = 24; var reload = 0; var owned = 1
+    var hp = 100; var gun = 0; var clip = 12; var reserve = 36; var reload = 0
+    var slots = (1 shl 16) or (6 shl 24); var cur = 2; var near = -1
     var meds = 1; var heal = 0; var left = 0; var kills = 0; var zone = 85
     var scope = false; var stance = 0; var firing = false; var outside = false; var hurt = false
     var marker = 0  // 0 kuch nahi, 1 lagi, 2 headshot ya kill
     var yaw = 0f; var x = 0f; var z = 0f; var mapSize = 90f
     var places: List<Place> = emptyList()
+    fun slotGun(i: Int) = ((slots shr (8 * i)) and 15) - 1
+    fun slotScope(i: Int) = (slots shr (8 * i + 4)) and 15
+    val scopeLevel get() = slotScope(cur).coerceIn(0, 4)
     var stickX = -1f; var stickY = -1f; var moveX = 0f; var moveZ = 0f
 }
 
-enum class Key { FIRE, SCOPE, JUMP, SIT, LIE, RELOAD, PICK, MED, GUN, EXIT }
+enum class Key { FIRE, SCOPE, JUMP, SIT, LIE, RELOAD, PICK, MED, SLOT1, SLOT2, SLOT3, SLOT4, EXIT }
 
 /** Player ne button kahan rakhe hain (n = screen ki oonchai ka dasvan hissa). */
 object HudLayout {
@@ -31,8 +35,9 @@ object HudLayout {
     var scale = 1f
 }
 
-/** bandookon ke naam, apne: pistol, rifle, shotgun */
-val GUN_NAMES = arrayOf("TARA-9", "BIJLI AR", "GARAJ 12")
+/** bandookon ke naam, apne: pistol, rifle, shotgun, SMG, sniper, chaaku */
+val GUN_NAMES = arrayOf("TARA-9", "BIJLI AR", "GARAJ 12", "PHURTI SMG", "NISHANA SR", "KATAR")
+val SCOPE_NAMES = arrayOf("", "RED DOT", "2x", "4x", "8x")
 
 /** "Charger" roop: gehra neela panel, bijli jaisa amber aur teal, kate hue kone. */
 class HudPainter {
@@ -57,21 +62,24 @@ class HudPainter {
             Key.LIE -> floatArrayOf(w - n * 5.9f, h - n * 1.1f, n * 0.6f)
             Key.RELOAD -> floatArrayOf(w - n * 4.5f, h - n * 2.8f, n * 0.62f)
             Key.PICK -> floatArrayOf(w - n * 3.9f, h - n * 4.4f, n * 0.62f)
-            Key.MED -> floatArrayOf(w / 2 - n * 3.6f, h - n * 1.0f, n * 0.65f)
-            Key.GUN -> floatArrayOf(w / 2, h - n * 1.35f, n * 0.75f)
+            Key.MED -> floatArrayOf(w / 2 - n * 3.8f, h - n * 1.0f, n * 0.65f)
+            Key.SLOT1 -> floatArrayOf(w / 2 - n * 2.25f, h - n * 1.3f, n * 0.62f)
+            Key.SLOT2 -> floatArrayOf(w / 2 - n * 0.75f, h - n * 1.3f, n * 0.62f)
+            Key.SLOT3 -> floatArrayOf(w / 2 + n * 0.75f, h - n * 1.3f, n * 0.62f)
+            Key.SLOT4 -> floatArrayOf(w / 2 + n * 2.25f, h - n * 1.3f, n * 0.62f)
             Key.EXIT -> floatArrayOf(w - n * 0.7f, n * 0.7f, n * 0.45f)
         }
         if (key != Key.EXIT) {
             s[0] += HudLayout.dx[key.ordinal] * n
             s[1] += HudLayout.dy[key.ordinal] * n
-            if (key != Key.GUN) s[2] *= HudLayout.scale
+            if (key < Key.SLOT1) s[2] *= HudLayout.scale
         }
         return s
     }
 
     fun hits(key: Key, w: Float, h: Float, x: Float, y: Float): Boolean {
         val s = spot(key, w, h)
-        return if (key == Key.GUN) kotlin.math.abs(x - s[0]) < h / 10f * 2.2f && kotlin.math.abs(y - s[1]) < s[2]
+        return if (key >= Key.SLOT1 && key <= Key.SLOT4) kotlin.math.abs(x - s[0]) < h / 10f * 0.72f && kotlin.math.abs(y - s[1]) < s[2]
         else hypot(x - s[0], y - s[1]) < s[2] * 1.15f
     }
 
@@ -141,14 +149,17 @@ class HudPainter {
         icon(c, key, s)
     }
 
-    private fun gunShape(c: Canvas, gun: Int, x: Float, y: Float) {
-        fill(white)
-        val n = u * 0.1f
+    private fun gunShape(c: Canvas, gun: Int, x: Float, y: Float, color: Int = white) {
+        fill(color)
+        val n = u * 0.07f
         fun r(a: Float, b: Float, d: Float, e: Float) = c.drawRect(x + a * n, y + b * n, x + d * n, y + e * n, paint)
         when (gun) {
             0 -> { r(-4f, -3f, 4f, -0.8f); r(-3.5f, -0.8f, -1.2f, 3f) }
             1 -> { r(-8f, -2f, 5f, 0.3f); r(5f, -1.4f, 9f, -0.4f); r(-9f, -1.5f, -6f, 2f); r(-0.5f, 0.3f, 1.8f, 4f); r(-4f, 0.3f, -2.5f, 2.5f) }
-            else -> { r(-7f, -2f, 9f, -0.6f); r(0f, -0.6f, 6f, 0.8f); r(-9f, -1.6f, -5f, 1.6f); r(-4f, -0.6f, -2.6f, 2.4f) }
+            2 -> { r(-7f, -2f, 9f, -0.6f); r(0f, -0.6f, 6f, 0.8f); r(-9f, -1.6f, -5f, 1.6f); r(-4f, -0.6f, -2.6f, 2.4f) }
+            3 -> { r(-5f, -2.2f, 6f, 0.4f); r(6f, -1.5f, 8f, -0.5f); r(1f, 0.4f, 2.8f, 4.5f); r(-4f, 0.4f, -2f, 3f) }
+            4 -> { r(-9f, -1.2f, 4f, 0.6f); r(4f, -0.9f, 10f, -0.2f); r(-4f, -3.4f, 2f, -2f); r(-3f, -2f, -2f, -1.2f); r(-4f, 0.6f, -2.5f, 3f) }
+            else -> { r(-7f, -0.8f, -2f, 0.8f); r(-2.4f, -2f, -1.4f, 2f); r(-1.4f, -0.9f, 6f, 0.5f); r(6f, -0.5f, 8f, 0.2f) }
         }
     }
 
@@ -197,15 +208,35 @@ class HudPainter {
         if (s.outside || s.hurt) {  // chot ya zone ke bahar: kinare laal
             line(0x66FF4D5A, 0.8f); c.drawRect(0f, 0f, w, h, paint)
         }
-        if (s.scope) {
-            val r = h * 0.46f
+        val level = s.scopeLevel
+        if (s.scope && level >= 2) {
+            val r = h * (if (level == 2) 0.47f else 0.45f)
             path.reset(); path.fillType = Path.FillType.EVEN_ODD
             path.addRect(0f, 0f, w, h, Path.Direction.CW); path.addCircle(midX, midY, r, Path.Direction.CW)
-            fill(0xF2000000.toInt()); c.drawPath(path, paint)
+            fill(if (level == 2) 0x8C000000.toInt() else 0xF6000000.toInt()); c.drawPath(path, paint)
             path.fillType = Path.FillType.WINDING
+            line(0xFF10141C.toInt(), 0.12f); c.drawCircle(midX, midY, r, paint)
             line(0xFF000000.toInt(), 0.03f)
-            c.drawLine(midX - r, midY, midX + r, midY, paint); c.drawLine(midX, midY - r, midX, midY + r, paint)
-            fill(red); c.drawCircle(midX, midY, u * 0.07f, paint)
+            when (level) {
+                2 -> { line(red, 0.04f); c.drawCircle(midX, midY, u * 0.45f, paint); fill(red); c.drawCircle(midX, midY, u * 0.05f, paint) }
+                3 -> {  // 4x: teer jaisa nishaan aur neeche doori ke nishaan
+                    c.drawLine(midX - r, midY, midX - u, midY, paint); c.drawLine(midX + u, midY, midX + r, midY, paint)
+                    line(red, 0.05f); c.drawLine(midX - u * 0.25f, midY + u * 0.3f, midX, midY, paint); c.drawLine(midX, midY, midX + u * 0.25f, midY + u * 0.3f, paint)
+                    line(0xFF000000.toInt(), 0.03f)
+                    for (i in 1..4) c.drawLine(midX - u * (0.5f - i * 0.08f), midY + u * (0.3f + i * 0.55f), midX + u * (0.5f - i * 0.08f), midY + u * (0.3f + i * 0.55f), paint)
+                }
+                else -> {  // 8x: baarik jaali
+                    c.drawLine(midX - r, midY, midX + r, midY, paint); c.drawLine(midX, midY - r, midX, midY + r, paint)
+                    for (i in -8..8) if (i != 0) {
+                        c.drawLine(midX + i * u * 0.4f, midY - u * 0.12f, midX + i * u * 0.4f, midY + u * 0.12f, paint)
+                        c.drawLine(midX - u * 0.12f, midY + i * u * 0.4f, midX + u * 0.12f, midY + i * u * 0.4f, paint)
+                    }
+                    fill(red); c.drawCircle(midX, midY, u * 0.05f, paint)
+                }
+            }
+        } else if (s.scope && level == 1) {
+            line(0xFF10141C.toInt(), 0.16f); c.drawCircle(midX, midY, u * 1.1f, paint)
+            fill(red); c.drawCircle(midX, midY, u * 0.08f, paint)
         } else {
             line(teal, 0.05f)
             for ((dx, dy) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f))
@@ -241,7 +272,7 @@ class HudPainter {
         button(c, Key.SIT, w, h, s.stance == 1)
         button(c, Key.LIE, w, h, s.stance == 2)
         button(c, Key.RELOAD, w, h, s.reload > 0, amber)
-        button(c, Key.PICK, w, h, false)
+        button(c, Key.PICK, w, h, s.near >= 0, amber)
         button(c, Key.EXIT, w, h, false, red)
 
         val med = spot(Key.MED, w, h)
@@ -249,26 +280,35 @@ class HudPainter {
         fill(red); c.drawRect(med[0] - u * 0.1f, med[1] - u * 0.34f, med[0] + u * 0.1f, med[1] + u * 0.2f, paint)
         c.drawRect(med[0] - u * 0.27f, med[1] - u * 0.17f, med[0] + u * 0.27f, med[1] + u * 0.03f, paint)
         text(c, "x${s.meds}", med[0], med[1] + u * 0.4f, 0.26f)
-        if (s.heal > 0) { plate(c, midX, h - u * 3.1f, u * 1.8f, u * 0.3f); text(c, "ILAAJ ${s.heal - 1}%", midX, h - u * 3.1f, 0.34f, teal) }
+        if (s.heal > 0) { plate(c, midX, h - u * 3.2f, u * 1.8f, u * 0.3f); text(c, "ILAAJ ${s.heal - 1}%", midX, h - u * 3.2f, 0.34f, teal) }
 
-        // bandook ka patta: tasveer, magazine / bachi goliyan, kaunsi bandookein hain
-        val gun = spot(Key.GUN, w, h)
-        plate(c, gun[0], gun[1], u * 2.3f, u * 0.6f)
-        gunShape(c, s.gun, gun[0] - u * 1.0f, gun[1])
+        // chaar slot: do badi bandook, pistol, chaaku
+        for (i in 0..3) {
+            val at = spot(listOf(Key.SLOT1, Key.SLOT2, Key.SLOT3, Key.SLOT4)[i], w, h)
+            plate(c, at[0], at[1], u * 0.72f, u * 0.55f, if (i == s.cur) 0xD0A86A00.toInt() else panel)
+            val g = s.slotGun(i)
+            if (g < 0) text(c, "KHAALI", at[0], at[1], 0.2f, 0xFF6F809A.toInt())
+            else {
+                gunShape(c, g, at[0], at[1] - u * 0.12f, if (i == s.cur) white else 0xFF9FB0C8.toInt())
+                text(c, if (s.slotScope(i) > 0) SCOPE_NAMES[s.slotScope(i).coerceAtMost(4)] else GUN_NAMES[g].substringBefore(' '), at[0], at[1] + u * 0.34f, 0.19f)
+            }
+        }
+        // chalu bandook: naam aur goliyan
+        val top = h - u * 2.35f
+        plate(c, midX, top, u * 1.9f, u * 0.4f)
+        text(c, GUN_NAMES[s.gun], midX - u * 0.75f, top, 0.28f, amber)
         if (s.reload > 0) {
-            text(c, "RELOAD", gun[0] + u * 0.9f, gun[1] - u * 0.12f, 0.36f, amber)
-            fill(0x55FFFFFF); c.drawRect(gun[0] + u * 0.2f, gun[1] + u * 0.2f, gun[0] + u * 1.6f, gun[1] + u * 0.3f, paint)
-            fill(amber); c.drawRect(gun[0] + u * 0.2f, gun[1] + u * 0.2f, gun[0] + u * (0.2f + 1.4f * s.reload / 100), gun[1] + u * 0.3f, paint)
-        } else {
-            text(c, "${s.clip}", gun[0] + u * 0.55f, gun[1] - u * 0.05f, 0.7f, if (s.clip == 0) red else white)
-            text(c, "/ ${s.reserve}", gun[0] + u * 1.45f, gun[1] + u * 0.05f, 0.34f, 0xFF9FB0C8.toInt())
+            text(c, "RELOAD ${s.reload}%", midX + u * 0.85f, top, 0.28f, amber)
+        } else if (s.gun < 5) {
+            text(c, "${s.clip}", midX + u * 0.65f, top, 0.55f, if (s.clip == 0) red else white)
+            text(c, "/ ${s.reserve}", midX + u * 1.35f, top + u * 0.04f, 0.28f, 0xFF9FB0C8.toInt())
         }
-        for (i in 0..2) if (s.owned and (1 shl i) != 0) {
-            fill(if (i == s.gun) amber else 0xFF6F809A.toInt())
-            c.drawRect(gun[0] - u * 2.0f + i * u * 0.35f, gun[1] - u * 0.48f, gun[0] - u * 1.75f + i * u * 0.35f, gun[1] - u * 0.38f, paint)
+        if (s.near >= 0 && !s.scope) {
+            val g = if (s.near <= 2) s.near else if (s.near == 7) 3 else 4
+            plate(c, midX, h * 0.27f, u * 3f, u * 0.4f)
+            gunShape(c, g, midX - u * 2.2f, h * 0.27f)
+            text(c, "UTHAO: ${GUN_NAMES[g]}", midX + u * 0.6f, h * 0.27f, 0.3f, teal)
         }
-
-        text(c, GUN_NAMES[s.gun], gun[0], gun[1] - u * 0.86f, 0.3f, amber)
 
         // HP: das charge cell
         val cells = (s.hp.coerceIn(0, 100) + 9) / 10

@@ -8,13 +8,70 @@
 struct Rect { float x, z, w, d, h; };  // h = oonchai, goli iske upar se nikal jaati hai
 struct Spot { float x, z; };
 struct Loot { int type; float x, z; };
-enum LootType { PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO_S = 6, LOOT_TYPES = 7 };
+enum LootType { PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO_S = 6,
+                SMG = 7, SNIPER = 8, AMMO_SN = 9, SCOPE_RED = 10, SCOPE_2X = 11, SCOPE_4X = 12, SCOPE_8X = 13, LOOT_TYPES = 14 };
+// bandook ka number (pehle teen loot jaise hi): PISTOL, RIFLE, SHOTGUN, phir ye
+enum Gun { G_SMG = 3, G_SNIPER = 4, G_KNIFE = 5, GUNS = 6 };
 struct Weapon { float damage, cool, range; int pellets; float spread; };
-const Weapon WEAPONS[3] = {{20, 0.35f, 38, 1, 0}, {18, 0.15f, 42, 1, 0}, {12, 0.9f, 16, 5, 0.045f}};
-// har bandook ki apni goliyan (AMMO = pistol wali), magazine aur reload ka samay
-const int AMMO_MAX[3] = {60, 120, 30}, AMMO_PACK[3] = {12, 30, 8}, MAG[3] = {12, 30, 6};
-const float RELOAD_TIME[3] = {1.4f, 2.0f, 2.4f};
-inline int ammoGun(int type) { return type == AMMO ? PISTOL : type == AMMO_R ? RIFLE : type == AMMO_S ? SHOTGUN : -1; }
+const Weapon WEAPONS[GUNS] = {{20, 0.35f, 38, 1, 0}, {18, 0.15f, 42, 1, 0}, {12, 0.9f, 16, 5, 0.045f},
+                              {14, 0.09f, 30, 1, 0}, {75, 1.5f, 60, 1, 0}, {40, 0.6f, 2.4f, 1, 0}};
+const int MAG[GUNS] = {12, 30, 6, 25, 5, 0};
+const float RELOAD_TIME[GUNS] = {1.4f, 2.0f, 2.4f, 1.6f, 2.8f, 0};
+// goli ki kism: 0 halki (pistol, SMG), 1 rifle, 2 shotgun, 3 sniper
+const int AMMO_KIND[GUNS] = {0, 1, 2, 0, 3, -1};
+const int AMMO_MAX[4] = {150, 120, 30, 20}, AMMO_PACK[4] = {30, 30, 8, 5};
+// kis bandook par kaunsa scope lagta hai: bit 0 red dot, 1 2x, 2 4x, 3 8x
+const int SCOPE_FITS[GUNS] = {0, 7, 1, 3, 14, 0};
+inline int ammoKind(int type) { return type == AMMO ? 0 : type == AMMO_R ? 1 : type == AMMO_S ? 2 : type == AMMO_SN ? 3 : -1; }
+inline int lootGun(int type) { return type <= SHOTGUN ? type : type == SMG ? G_SMG : type == SNIPER ? G_SNIPER : -1; }
+inline int gunLoot(int gun) { return gun <= SHOTGUN ? gun : gun == G_SMG ? SMG : SNIPER; }
+
+// jhola: slot 0 aur 1 badi bandook, 2 pistol, 3 chaaku
+struct Arsenal {
+    int gun[4] = {-1, -1, PISTOL, G_KNIFE}, scope[4] = {0, 0, 0, 0}, clip[4] = {0, 0, 12, 0}, ammo[4] = {36, 0, 0, 0}, cur = 2;
+    int weapon() const { return gun[cur]; }
+    int reserve() const { return AMMO_KIND[weapon()] < 0 ? 0 : ammo[AMMO_KIND[weapon()]]; }
+    int packed() const { int v = 0; for (int i = 0; i < 4; i++) v |= ((gun[i] + 1) | (scope[i] << 4)) << (8 * i); return v; }
+    bool select(int slot) {
+        if (slot < 0 || slot > 3 || slot == cur || gun[slot] < 0) return false;
+        cur = slot;
+        return true;
+    }
+    // zameen se uthao; drops me wo loot jo haath se chhoota. true = uth gaya
+    bool take(int type, std::vector<int>& drops) {
+        if (const int kind = ammoKind(type); kind >= 0) {
+            if (ammo[kind] >= AMMO_MAX[kind]) return false;
+            ammo[kind] = std::min(AMMO_MAX[kind], ammo[kind] + AMMO_PACK[kind]);
+            return true;
+        }
+        if (type >= SCOPE_RED) {
+            const int level = type - SCOPE_RED + 1;
+            const int order[4] = {cur, 0, 1, 2};
+            for (int slot : order)
+                if (gun[slot] >= 0 && (SCOPE_FITS[gun[slot]] & (1 << (level - 1))) && scope[slot] < level) {
+                    if (scope[slot]) drops.push_back(SCOPE_RED + scope[slot] - 1);
+                    scope[slot] = level;
+                    return true;
+                }
+            return false;
+        }
+        const int g = lootGun(type);
+        if (g < 0) return false;
+        int slot = 2;
+        if (g == PISTOL) { if (gun[2] >= 0) return false; }
+        else {
+            if (gun[0] == g || gun[1] == g) return false;
+            slot = gun[0] < 0 ? 0 : gun[1] < 0 ? 1 : cur < 2 ? cur : 0;
+        }
+        if (gun[slot] >= 0) drops.push_back(gunLoot(gun[slot]));
+        if (scope[slot] && !(SCOPE_FITS[g] & (1 << (scope[slot] - 1)))) { drops.push_back(SCOPE_RED + scope[slot] - 1); scope[slot] = 0; }
+        gun[slot] = g;
+        clip[slot] = MAG[g];
+        ammo[AMMO_KIND[g]] = std::min(AMMO_MAX[AMMO_KIND[g]], ammo[AMMO_KIND[g]] + AMMO_PACK[AMMO_KIND[g]]);
+        if (cur >= 2) cur = slot;
+        return true;
+    }
+};
 
 const float JUMP_TIME = 0.7f, JUMP_HEIGHT = 0.8f, PICK_TIME = 0.7f, DEAD_TIME = 3.0f, HEAD_BONUS = 2.5f;
 enum Action { NOTHING = 0, RELOADING = 1, PICKING = 2, DEAD = 3 };

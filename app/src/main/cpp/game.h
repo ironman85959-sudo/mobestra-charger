@@ -20,17 +20,16 @@ enum State { START = 0, PLAYING = 1, WON = 2, LOST = 3 };
 struct Game {
     // UI thread likhta hai, GL thread padhta hai
     std::atomic<float> moveX{0}, moveZ{0}, aim{0}, pitch{-0.04f};
-    std::atomic<bool> firing{false}, restart{false}, switchGun{false}, useMed{false}, pickUp{false}, jumpNow{false}, reloadNow{false};
-    std::atomic<int> skin{0}, stance{0};
+    std::atomic<bool> firing{false}, restart{false}, useMed{false}, pickUp{false}, jumpNow{false}, reloadNow{false};
+    std::atomic<int> skin{0}, stance{0}, wantSlot{-1};
+    std::atomic<int> slotsShown{0}, curShown{2}, nearShown{-1};
     std::atomic<int> medsShown{1}, healShown{0}, reserveShown{24}, reloadShown{0};
     std::atomic<float> myX{0}, myZ{0};
-    std::atomic<int> ownedShown{1};
     // GL thread likhta hai, HUD padhta hai
     std::atomic<int> state{START}, hpShown{100}, radiusShown{105}, botsShown{0}, weaponShown{0}, ammoShown{12};
 
     Soldier me{0, 0, 100};
-    int weapon = PISTOL, owned = 1;  // owned: bit 0 pistol, 1 rifle, 2 shotgun
-    int clip[3] = {MAG[0], 0, 0}, ammo[3] = {24, 0, 0};  // magazine aur bachi goliyan
+    Arsenal bag;
     std::vector<Soldier> bots;
     std::vector<Shot> shots;
     std::vector<Spot> houses{{-18, 12}, {18, 12}, {-88, 0}, {88, 0}, {0, -88}};
@@ -99,8 +98,8 @@ struct Game {
 
     void reset() {
         me = {0, 0, 100};
-        weapon = PISTOL; owned = 1;
-        clip[0] = MAG[0]; clip[1] = clip[2] = 0; ammo[0] = 24; ammo[1] = ammo[2] = 0;
+        bag = Arsenal{};
+        wantSlot = -1;
         shots.clear();
         bots.clear();
         fillLoot();
@@ -143,38 +142,45 @@ struct Game {
             if (mine) hits.push_back({victim->x, victim->z, dmg, kill, headshot});
         }
         const float dx = ex - u.x, dy = ey - fromY, dz = ez - u.z, len = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (len > 0.5f)
+        if (len > 0.5f && !(mine && bag.weapon() == G_KNIFE))
             shots.push_back({u.x, fromY, u.z, dx / len * TRACER, dy / len * TRACER, dz / len * TRACER, mine, len * open / TRACER});
     }
 
-    // loot uthao; true = zameen se hata do
-    bool take(const Loot& l) {
+    // loot uthao; true = zameen se hata do. drops = jo haath se chhoota
+    bool take(const Loot& l, std::vector<int>& drops) {
         if (l.type == HEALTH) {
             if (meds >= 3) return false;
             meds++;
-        } else if (const int g = ammoGun(l.type); g >= 0) {
-            if (ammo[g] >= AMMO_MAX[g]) return false;
-            ammo[g] = std::min(AMMO_MAX[g], ammo[g] + AMMO_PACK[g]);
-        } else {
-            static const int rank[3] = {0, 2, 1};  // pistol < shotgun < rifle
-            if (owned & (1 << l.type)) return false;
-            owned |= 1 << l.type;
-            clip[l.type] = MAG[l.type];
-            if (rank[l.type] > rank[weapon]) { weapon = l.type; me.reload = 0; }
-            ammo[l.type] = std::min(AMMO_MAX[l.type], ammo[l.type] + AMMO_PACK[l.type]);
+            return true;
         }
+        const int before = bag.cur, held = bag.weapon();
+        if (!bag.take(l.type, drops)) return false;
+        if (bag.cur != before || bag.weapon() != held) me.reload = 0;
         return true;
+    }
+
+    // uthane layak sabse paas ki bandook
+    int nearestGun() const {
+        int found = -1;
+        float best = 2;
+        for (const auto& l : loot) {
+            const float d = std::hypot(l.x - me.x, l.z - me.z);
+            if (lootGun(l.type) >= 0 && d < best) { best = d; found = l.type; }
+        }
+        return found;
     }
 
     void publish() {
         hpShown = std::max(0, static_cast<int>(std::ceil(me.hp)));
         radiusShown = static_cast<int>(radius);
         botsShown = botsAlive();
-        weaponShown = weapon;
-        ammoShown = clip[weapon];
-        reserveShown = ammo[weapon];
-        reloadShown = me.reload > 0 ? static_cast<int>((1 - me.reload / RELOAD_TIME[weapon]) * 99) + 1 : 0;
-        ownedShown = owned;
+        weaponShown = bag.weapon();
+        ammoShown = bag.clip[bag.cur];
+        reserveShown = bag.reserve();
+        reloadShown = me.reload > 0 ? static_cast<int>((1 - me.reload / RELOAD_TIME[bag.weapon()]) * 99) + 1 : 0;
+        slotsShown = bag.packed();
+        curShown = bag.cur;
+        nearShown = nearestGun();
         medsShown = meds;
         healShown = healing > 0 ? static_cast<int>((1 - healing / 3) * 100) + 1 : 0;
         myX = me.x; myZ = me.z;
@@ -206,44 +212,52 @@ struct Game {
             healing -= dt;
             if (healing <= 0) { me.hp = std::min(100.0f, me.hp + 60); meds--; healing = 0; }
         }
-        if (switchGun.exchange(false))
-            for (int k = 1; k <= 3; k++)
-                if (owned & (1 << ((weapon + k) % 3))) { weapon = (weapon + k) % 3; me.reload = 0; break; }
-        const bool pick = pickUp.exchange(false);
+        if (bag.select(wantSlot.exchange(-1))) { me.reload = 0; me.cool = 0.35f; }
+        bool pick = pickUp.exchange(false);
+        const int wanted = pick ? nearestGun() : -1;
+        std::vector<Loot> dropped;
+        std::vector<int> drops;
         loot.erase(std::remove_if(loot.begin(), loot.end(), [&](const Loot& l) {
             const float d = std::hypot(l.x - me.x, l.z - me.z);
-            const bool automatic = l.type >= AMMO;
-            if (!(automatic ? d < 1.2f : pick && d < 2) || !take(l)) return false;
-            if (!automatic) me.picking = PICK_TIME;
+            const bool automatic = lootGun(l.type) < 0;
+            if (!(automatic ? d < 1.2f : pick && d < 2 && l.type == wanted)) return false;
+            drops.clear();
+            if (!take(l, drops)) return false;
+            for (int type : drops) dropped.push_back({type, me.x, me.z});
+            if (!automatic) { pick = false; me.picking = PICK_TIME; }
             return true;
         }), loot.end());
+        // chhoota saaman thoda hatkar girao, warna turant wapas uth jaaye
+        for (auto& l : dropped) { l.x += std::sin(me.angle) * 1.5f; l.z += std::cos(me.angle) * 1.5f; loot.push_back(l); }
 
         // reload
         const bool asked = reloadNow.exchange(false);
+        const int gun = bag.weapon(), slot = bag.cur, kind = AMMO_KIND[gun];
+        const bool blade = gun == G_KNIFE;
         if (me.reload > 0) {
             me.reload -= dt;
             if (me.reload <= 0) {
-                const int add = std::min(MAG[weapon] - clip[weapon], ammo[weapon]);
-                clip[weapon] += add; ammo[weapon] -= add; me.reload = 0;
+                const int add = std::min(MAG[gun] - bag.clip[slot], bag.ammo[kind]);
+                bag.clip[slot] += add; bag.ammo[kind] -= add; me.reload = 0;
             }
-        } else if ((asked || clip[weapon] == 0) && clip[weapon] < MAG[weapon] && ammo[weapon] > 0) me.reload = RELOAD_TIME[weapon];
+        } else if (!blade && (asked || bag.clip[slot] == 0) && bag.clip[slot] < MAG[gun] && bag.ammo[kind] > 0) me.reload = RELOAD_TIME[gun];
 
-        if (firing && healing <= 0 && me.reload <= 0 && me.cool <= 0 && clip[weapon] > 0) {
+        if (firing && healing <= 0 && me.reload <= 0 && me.cool <= 0 && (blade || bag.clip[slot] > 0)) {
             me.flash = 0.1f;
-            const Weapon& w = WEAPONS[weapon];
+            const Weapon& w = WEAPONS[gun];
             // bahut halki aim madad: sirf daayein-bayein, oonchai khud sadhni hai
-            float yaw = me.angle, best = 0.04f;
-            const Ray straight = aimRay(me.x, 0, me.z, yaw, 0, me.stance);
+            float yaw = me.angle, best = blade ? 0.6f : 0.04f;
+            const Ray straight = aimRay(me.x, 0, me.z, yaw, 0, me.stance, blade ? 0 : SIDE);
             for (const auto& b : bots) {
                 const float off = std::remainder(std::atan2(b.x - straight.x, b.z - straight.z) - me.angle, 6.2831853f);
                 if (b.hp > 0 && std::fabs(off) < best) { best = std::fabs(off); yaw = me.angle + off; }
             }
             for (int i = 0; i < w.pellets; i++) {
                 const float side = i - (w.pellets - 1) / 2.0f;
-                bullet(me, aimRay(me.x, jumpHeight(me.jump), me.z, yaw + side * w.spread, pitch + (i % 2 ? w.spread : -w.spread) * 0.5f, me.stance), true, w.range, w.damage);
+                bullet(me, aimRay(me.x, jumpHeight(me.jump), me.z, yaw + side * w.spread, (blade ? -0.2f : pitch.load()) + (i % 2 ? w.spread : -w.spread) * 0.5f, me.stance, blade ? 0 : SIDE), true, w.range, w.damage);
             }
             me.cool = w.cool;
-            clip[weapon]--;
+            if (!blade) bag.clip[slot]--;
         }
         radius = std::max(10.0f, radius - dt * 0.6f);
         if (std::hypot(me.x, me.z) > radius) me.hp -= 7 * dt;

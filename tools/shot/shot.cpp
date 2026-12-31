@@ -48,6 +48,7 @@ int main() {
     auto v = readFile("app/src/main/assets/models.bin");
     size_t o = 0; auto u32 = [&]() { uint32_t x; memcpy(&x, &v[o], 4); o += 4; return x; };
     for (uint32_t i = 0, count = u32(); i < count; i++) { size_t b = size_t(u32()) * STRIDE; meshData.emplace_back(v.begin() + o, v.begin() + o + b); o += b; }
+    { auto g = readFile("app/src/main/assets/guns.bin"); gunsAt = static_cast<int>(meshData.size()); appendMeshes(g); }
     setupGl();
     loadTextures();
     screenW = W; screenH = H; aspect = float(W) / H;

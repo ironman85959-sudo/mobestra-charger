@@ -46,7 +46,7 @@ object Settings {
 /** Buttons ko ungli se khiskane wali screen. */
 class HudEditor(context: Context) : View(context) {
     private val painter = HudPainter()
-    private val sample = HudState().apply { owned = 7; gun = 1; clip = 30; reserve = 90; left = 9 }
+    private val sample = HudState().apply { slots = 0x06010532 or 0; cur = 0; gun = 1; clip = 30; reserve = 90; left = 9 }
     private var dragging: Key? = null
     private var lastX = 0f
     private var lastY = 0f
@@ -87,7 +87,10 @@ class Sounds(context: Context) {
         make(context, "pistol", 0.22f) { t -> noise(0.55f) * exp(-t * 28) + tone(t, 190f) * exp(-t * 22) * 0.6f },
         make(context, "rifle", 0.16f) { t -> noise(0.35f) * exp(-t * 34) + tone(t, 105f) * exp(-t * 26) * 0.9f },
         make(context, "shotgun", 0.5f) { t -> noise(0.18f) * exp(-t * 9) * 1.4f + tone(t, 62f) * exp(-t * 11) },
+        make(context, "smg", 0.1f) { t -> noise(0.5f) * exp(-t * 55) + tone(t, 150f) * exp(-t * 45) * 0.6f },
+        make(context, "sniper", 0.8f) { t -> noise(0.25f) * exp(-t * 6) * 1.5f + tone(t, 75f) * exp(-t * 7) },
     )
+    private val swing = make(context, "swing", 0.2f) { t -> noise(0.9f) * sin(PI.toFloat() * t / 0.2f) * 0.35f }
     private val reload = make(context, "reload", 0.45f) { t -> click(t, 0.02f) + click(t, 0.3f) }
     private val hit = make(context, "hit", 0.09f) { t -> tone(t, 1500f) * exp(-t * 45) * 0.6f }
     private val pickup = make(context, "pickup", 0.2f) { t -> tone(t, if (t < 0.09f) 660f else 990f) * 0.4f * exp(-t * 9) }
@@ -118,7 +121,8 @@ class Sounds(context: Context) {
         if (v > 0f) pool.play(id, v, v, 1, 0, 1f)
     }
 
-    fun shot(gun: Int) = play(shots[gun.coerceIn(0, 2)])
+    fun shot(gun: Int) = play(shots[gun.coerceIn(0, 4)])
+    fun swing() = play(swing)
     fun reload() = play(reload)
     fun hit() = play(hit)
     fun pickup() = play(pickup)

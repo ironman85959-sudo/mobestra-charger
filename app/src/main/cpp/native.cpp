@@ -46,7 +46,7 @@ std::vector<Rect> netCrates;
 std::vector<Spot> netHouses;
 float mapRadius = 150;
 std::chrono::steady_clock::time_point snapAt;
-std::atomic<int> netHp{100}, netAlive{0}, netRadius{150}, netWeapon{0}, netAmmo{12}, netReserve{24}, netReload{0}, netOwned{1}, netMeds{1}, netHeal{0};
+std::atomic<int> netHp{100}, netAlive{0}, netRadius{150}, netWeapon{0}, netAmmo{12}, netReserve{24}, netReload{0}, netSlots{0}, netCur{2}, netNear{-1}, netMeds{1}, netHeal{0};
 std::atomic<float> netX{0}, netZ{0};
 std::vector<Prop> netProps;
 std::vector<Area> netAreas;
@@ -108,7 +108,9 @@ void setCamera(float x, float y, float z, float yaw, float pitch, int stance, bo
         back = std::min(back, std::max(1.1f, free));
     }
     const float ex = r.x - r.dx * back, ey = std::max(0.3f, r.y - r.dy * back), ez = r.z - r.dz * back;
-    camFov = scoped ? 22 : 58;
+    const int level = ((online ? netSlots.load() : game.bag.packed()) >> (8 * (online ? netCur.load() : game.bag.cur) + 4)) & 15;
+    const float zoom[5] = {46, 40, 30, 16, 9};  // bina scope, red dot, 2x, 4x, 8x
+    camFov = scoped ? zoom[std::min(level, 4)] : 58;
     camDir[0] = r.dx; camDir[1] = r.dy; camDir[2] = r.dz;
     eye[0] = ex; eye[1] = ey; eye[2] = ez;
     viewProjection = multiply(perspective(camFov, 0.3f, 420), lookAt(ex, ey, ez, ex + r.dx, ey + r.dy, ez + r.dz));
@@ -164,7 +166,9 @@ int screenW = 2, screenH = 2;
 std::atomic<int> quality{0};  // 1 = ultra, 0 = smooth
 bool lite = true;             // is frame me SMOOTH (draw() tay karta hai)
 GLuint fullProgram = 0, liteProgram = 0, cubeBuffer = 0;
-std::vector<std::array<float, 4>> bounds;  // har mesh ka gola: beech x y z, naap
+std::vector<std::array<float, 4>> bounds;
+int gunsAt = 0;  // guns.bin ke mesh: SMG, sniper, chaaku, scope x3
+size_t gunModel(int gun) { return gun <= SHOTGUN ? GUN_PISTOL + gun : gunsAt + gun - G_SMG; }  // har mesh ka gola: beech x y z, naap
 float planes[6][4];                        // camera ke bahar wali cheezein mat banao
 int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0;
 int pass = 0;  // 0 asli, 1 shadow, 2 parchhai
@@ -187,6 +191,17 @@ void useShader(GLuint next) {
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
     glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5);
+}
+
+void appendMeshes(const std::vector<uint8_t>& v) {
+    size_t o = 0;
+    auto u32 = [&]() { uint32_t n = 0; if (o + 4 <= v.size()) std::memcpy(&n, &v[o], 4); o += 4; return n; };
+    for (uint32_t i = 0, count = u32(); i < count && o < v.size(); i++) {
+        const size_t bytes = static_cast<size_t>(u32()) * STRIDE;
+        if (o + bytes > v.size()) break;
+        meshData.emplace_back(v.begin() + o, v.begin() + o + bytes);
+        o += bytes;
+    }
 }
 
 void setupGl() {
@@ -430,7 +445,7 @@ void soldier(const Look& s) {
     else if (s.stance == 1) low = moving ? L_SNEAK_AT + cycle(L_SNEAK_N, 8) : L_SIT_AT;
     else if (moving) low = L_RUN_AT + cycle(L_RUN_N, 12);
     int upper = U_AIM_AT;
-    if (s.action == RELOADING) upper = U_RELOAD_AT + std::min(U_RELOAD_N - 1, static_cast<int>(s.progress * U_RELOAD_N));
+    if (s.action == RELOADING) upper = U_RELOAD_AT + std::max(0, std::min(U_RELOAD_N - 1, static_cast<int>(s.progress * U_RELOAD_N)));
     else if (s.flash) upper = U_SHOOT_AT + static_cast<int>(seconds() * 14) % U_SHOOT_N;
     Mat base = root;
     const bool prone = s.stance == 2;
@@ -443,14 +458,16 @@ void soldier(const Look& s) {
     glUniform1f(usePalLoc, 0);
     glUniform1i(matLoc, gfx::PAINT);
     const float* hand = HAND[upper - UP_AT];
-    Mat gun = multiply(torso, pitched(hand[0], hand[1], hand[2], prone ? -1.45f : s.action == RELOADING ? -0.6f : 0));
-    draw3d(GUN_PISTOL + s.weapon, gun);
-    if (s.flash && s.action != RELOADING) {  // muh se aag
-        const float z0 = s.weapon == PISTOL ? 0.34f : 0.85f;
+    const bool blade = s.weapon == G_KNIFE;
+    const float swing = blade && s.flash ? 1.2f * std::sin(seconds() * 18) : 0;
+    Mat gun = multiply(torso, pitched(hand[0], hand[1], hand[2], swing + (prone ? -1.45f : s.action == RELOADING ? -0.6f : 0)));
+    draw3d(gunModel(s.weapon), gun);
+    if (s.flash && s.action != RELOADING && !blade) {  // muh se aag
+        const float muzzle[5] = {0.34f, 0.85f, 0.85f, 0.45f, 0.9f}, z0 = muzzle[s.weapon];
         const float fx = gun.m[8] * z0 + gun.m[12], fy = gun.m[9] * z0 + gun.m[13] + 0.06f, fz = gun.m[10] * z0 + gun.m[14];
-        const float spin = seconds() * 40;
-        box(fx, fy, fz, 0.22f, 0.07f, 0.22f, 0xFF9F1C, spin);
-        box(fx, fy, fz, 0.07f, 0.22f, 0.07f, 0xFFF3B0, spin);
+        const float spin = seconds() * 40, big = s.weapon == G_SNIPER || s.weapon == SHOTGUN ? 1.6f : 1;
+        box(fx, fy, fz, 0.22f * big, 0.07f, 0.22f * big, 0xFF9F1C, spin);
+        box(fx, fy, fz, 0.07f, 0.22f * big, 0.07f, 0xFFF3B0, spin);
     }
 }
 
@@ -562,11 +579,19 @@ void house(const Spot& h, bool roof) {
 
 void item(const Loot& l) {
     const float spin = seconds() * 1.5f;
-    if (l.type <= SHOTGUN) model(GUN_PISTOL + l.type, l.x, 0.7f, l.z, spin);
-    else if (ammoGun(l.type) >= 0) {
-        // rang se pehchano: peela pistol, hara rifle, laal shotgun
-        const unsigned tint[3] = {0xFFE070, 0x80E080, 0xFF7060};
-        model(AMMOBOX, l.x, 0.1f, l.z, spin, 1, 1, 1, tint[ammoGun(l.type)]);
+    // bandook aur scope ke neeche chamakta nishaan, taaki door se dikhe
+    if (lootGun(l.type) >= 0) box(l.x, 0.1f, l.z, 0.75f, 0.015f, 0.75f, 0xFFB020, spin);
+    else if (l.type >= SCOPE_RED) box(l.x, 0.1f, l.z, 0.55f, 0.015f, 0.55f, 0x27E0C4, spin);
+    if (lootGun(l.type) >= 0) model(gunModel(lootGun(l.type)), l.x, 0.7f, l.z, spin);
+    else if (ammoKind(l.type) >= 0) {
+        // rang se pehchano: peela halki, hara rifle, laal shotgun, neela sniper
+        const unsigned tint[4] = {0xFFE070, 0x80E080, 0xFF7060, 0x70B0FF};
+        model(AMMOBOX, l.x, 0.1f, l.z, spin, 1, 1, 1, tint[ammoKind(l.type)]);
+    }
+    else if (l.type >= SCOPE_RED) {
+        const int level = l.type - SCOPE_RED;  // 0..3
+        const float big = level == 3 ? 1.9f : 1.5f;
+        model(gunsAt + 3 + std::min(level, 2), l.x, 0.55f, l.z, spin, big, big, big);
     }
     else {
         box(l.x, 0.45f, l.z, 0.6f, 0.4f, 0.4f, 0xF4F4F4, spin);
@@ -780,7 +805,7 @@ void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned m
     int action = NOTHING;
     float progress = 0;
     if (u.hp <= 0) { action = DEAD; progress = std::min(1.0f, u.dead); marker = 0; }
-    else if (u.reload > 0) { action = RELOADING; progress = 1 - u.reload / RELOAD_TIME[weapon]; }
+    else if (u.reload > 0 && weapon != G_KNIFE) { action = RELOADING; progress = 1 - u.reload / RELOAD_TIME[weapon]; }
     else if (u.picking > 0) { action = PICKING; progress = 1 - u.picking / PICK_TIME; }
     soldier({u.x, jumpHeight(u.jump), u.z, angle, skin, weapon, u.moving ? u.vx : 0, u.moving ? u.vz : 0, marker, u.stance, u.flash > 0, action, progress});
 }
@@ -790,7 +815,7 @@ void drawPractice() {
     setCamera(px, jumpHeight(game.me.jump), pz, game.aim, game.pitch, game.me.stance, indoors(game.houses, px, pz), houseWalls(game.houses, px, pz));
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
     for (const auto& l : game.loot) item(l);
-    if (!scoped) drawSoldier(game.me, game.weapon, game.skin, game.me.angle, 0xFFD23F);
+    if (!scoped) drawSoldier(game.me, game.bag.weapon(), game.skin, game.me.angle, 0xFFD23F);
     for (const auto& b : game.bots) drawSoldier(b, PISTOL, b.skin, b.angle, 0);
     for (const auto& k : game.shots) bullet(k.x, k.y, k.z, std::atan2(k.vx, k.vz), k.mine);
     if (pass == 0 && !game.hits.empty()) {
@@ -1007,11 +1032,11 @@ void draw() {
 
 JNI(void, newGame)(JNIEnv*, jobject) {
     game.moveX = 0; game.moveZ = 0;
-    game.firing = false; game.restart = false; game.switchGun = false;
+    game.firing = false; game.restart = false; game.wantSlot = -1; game.bag = Arsenal{};
     game.state = START;
     game.hpShown = 100; game.radiusShown = 55; game.botsShown = 0;
     online = false; scoped = false;
-    netHp = 100; netAlive = 0; netRadius = 150; netWeapon = 0; netAmmo = 12; netReserve = 24; netReload = 0; netOwned = 1; netMeds = 1; netHeal = 0;
+    netHp = 100; netAlive = 0; netRadius = 150; netWeapon = 0; netAmmo = 12; netReserve = 36; netReload = 0; netCur = 2; netSlots = (PISTOL + 1) << 16 | (G_KNIFE + 1) << 24; netNear = -1; netMeds = 1; netHeal = 0;
     game.stance = 0; game.useMed = false;
     std::lock_guard<std::mutex> lock(shared);
     newHits.clear();
@@ -1054,7 +1079,7 @@ JNI(jint, reloading)(JNIEnv*, jobject) { return online ? netReload.load() : game
 JNI(void, setFiring)(JNIEnv*, jobject, jboolean on) { game.firing = on; }
 JNI(void, setScope)(JNIEnv*, jobject, jboolean on) { scoped = on; }
 JNI(void, setSkin)(JNIEnv*, jobject, jint skin) { game.skin = skin; }
-JNI(void, switchGun)(JNIEnv*, jobject) { game.switchGun = true; }
+JNI(void, selectSlot)(JNIEnv*, jobject, jint slot) { game.wantSlot = slot; }
 JNI(void, restart)(JNIEnv*, jobject) { game.restart = true; game.state = PLAYING; }
 JNI(jint, state)(JNIEnv*, jobject) { return game.state; }
 JNI(jint, hp)(JNIEnv*, jobject) { return game.hpShown; }
@@ -1077,23 +1102,24 @@ JNI(void, joinWorld)(JNIEnv* env, jobject, jfloatArray crates, jfloatArray house
     for (size_t i = 0; i + 1 < h.size(); i += 2) netHouses.push_back({h[i], h[i + 1]});
     mapRadius = radius;
     snap = Snapshot{}; prevSnap = Snapshot{};
-    netHp = 100; netAlive = 50; netRadius = static_cast<int>(radius); netWeapon = 0; netAmmo = 12; netReserve = 24; netReload = 0; netOwned = 1;
+    netHp = 100; netAlive = 50; netRadius = static_cast<int>(radius); netWeapon = 0; netAmmo = 12; netReserve = 36; netReload = 0; netCur = 2; netSlots = (PISTOL + 1) << 16 | (G_KNIFE + 1) << 24; netNear = -1;
     online = true;
+}
+
+// assets/guns.bin: models.bin jaisa hi, uske baad jodo
+JNI(void, loadGuns)(JNIEnv* env, jobject, jbyteArray data) {
+    std::vector<uint8_t> v(env->GetArrayLength(data));
+    env->GetByteArrayRegion(data, 0, static_cast<jsize>(v.size()), reinterpret_cast<jbyte*>(v.data()));
+    gunsAt = static_cast<int>(meshData.size());
+    appendMeshes(v);
 }
 
 // assets/models.bin
 JNI(void, loadModels)(JNIEnv* env, jobject, jbyteArray data) {
     std::vector<uint8_t> v(env->GetArrayLength(data));
     env->GetByteArrayRegion(data, 0, static_cast<jsize>(v.size()), reinterpret_cast<jbyte*>(v.data()));
-    size_t o = 0;
-    auto u32 = [&]() { uint32_t n = 0; if (o + 4 <= v.size()) std::memcpy(&n, &v[o], 4); o += 4; return n; };
     meshData.clear();
-    for (uint32_t i = 0, count = u32(); i < count && o < v.size(); i++) {
-        const size_t bytes = static_cast<size_t>(u32()) * STRIDE;
-        if (o + bytes > v.size()) break;
-        meshData.emplace_back(v.begin() + o, v.begin() + o + bytes);
-        o += bytes;
-    }
+    appendMeshes(v);
 }
 
 JNI(void, snapshot)(JNIEnv* env, jobject, jbyteArray data) {
@@ -1106,7 +1132,14 @@ JNI(void, snapshot)(JNIEnv* env, jobject, jbyteArray data) {
     snap = std::move(next);
     snapAt = std::chrono::steady_clock::now();
     netHp = snap.hp; netAlive = snap.alive; netRadius = static_cast<int>(snap.radius);
-    netWeapon = snap.weapon; netAmmo = snap.ammo; netReserve = snap.reserve; netOwned = snap.owned;
+    netWeapon = snap.weapon; netAmmo = snap.ammo; netReserve = snap.reserve; netSlots = snap.slots; netCur = snap.cur;
+    int found = -1;
+    float best = 2;
+    for (const auto& l : snap.loot) {
+        const float d = std::hypot(l.x - snap.myX, l.z - snap.myZ);
+        if (lootGun(l.type) >= 0 && d < best) { best = d; found = l.type; }
+    }
+    netNear = found;
     netReload = 0;
     for (const auto& u : snap.units)
         if (u.id == snap.me && u.action == RELOADING) netReload = static_cast<int>(u.progress * 99) + 1;
@@ -1118,7 +1151,9 @@ JNI(jint, netAlive)(JNIEnv*, jobject) { return netAlive; }
 JNI(jint, netRadius)(JNIEnv*, jobject) { return netRadius; }
 JNI(jint, weapon)(JNIEnv*, jobject) { return online ? netWeapon.load() : game.weaponShown.load(); }
 JNI(jint, ammo)(JNIEnv*, jobject) { return online ? netAmmo.load() : game.ammoShown.load(); }
-JNI(jint, owned)(JNIEnv*, jobject) { return online ? netOwned.load() : game.ownedShown.load(); }
+JNI(jint, slots)(JNIEnv*, jobject) { return online ? netSlots.load() : game.slotsShown.load(); }
+JNI(jint, current)(JNIEnv*, jobject) { return online ? netCur.load() : game.curShown.load(); }
+JNI(jint, nearby)(JNIEnv*, jobject) { return online ? netNear.load() : game.nearShown.load(); }
 JNI(void, setStance)(JNIEnv*, jobject, jint stance) { game.stance = stance; }
 JNI(void, pickUp)(JNIEnv*, jobject) { game.pickUp = true; }
 JNI(void, useMed)(JNIEnv*, jobject) { game.useMed = true; }

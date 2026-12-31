@@ -4,19 +4,26 @@ const assert = require('assert');
 const fs = require('fs');
 const WebSocket = require('ws');
 const W = require('./world');
-const { startServer, take, switchGun, inWall } = require('./server');
+const { startServer, take, select, inWall } = require('./server');
 
-// loot ke niyam
-const u = { hp: 40, ammo: [0, 0, 0], clip: [12, 0, 0], weapon: W.PISTOL, owned: 1, meds: 1 };
+// loot ke niyam: do badi bandook, pistol, chaaku; scope sirf jispar lage
+const u = { hp: 40, meds: 1, bag: W.newBag() };
 assert(take(u, { type: W.HEALTH }) && u.meds === 2);
-assert(take(u, { type: W.AMMO }) && u.ammo[0] === 12 && u.ammo[1] === 0);
-assert(take(u, { type: W.AMMO_R }) && u.ammo[1] === 30 && u.ammo[0] === 12);
-assert(take(u, { type: W.AMMO_S }) && u.ammo[2] === 8);
-u.ammo[2] = W.AMMO_MAX[2]; assert(!take(u, { type: W.AMMO_S }));
-assert(take(u, { type: W.RIFLE }) && u.weapon === W.RIFLE);
-assert(take(u, { type: W.SHOTGUN }) && u.weapon === W.RIFLE && !take(u, { type: W.SHOTGUN }));
-switchGun(u); assert(u.weapon === W.SHOTGUN);
-switchGun(u); assert(u.weapon === W.PISTOL);
+assert(take(u, { type: W.AMMO }) && u.bag.ammo[0] === 66);
+assert(take(u, { type: W.AMMO_R }) && u.bag.ammo[1] === 30);
+assert(!take(u, { type: W.SCOPE_4X }), 'pistol par scope nahi');
+assert(take(u, { type: W.RIFLE }) && u.bag.cur === 0 && u.bag.gun[0] === 1);
+assert(take(u, { type: W.SCOPE_4X }) && u.bag.scope[0] === 3);
+assert(!take(u, { type: W.SCOPE_2X }), 'bada scope pehle se hai');
+assert(take(u, { type: W.SNIPER }) && u.bag.gun[1] === W.G_SNIPER && u.bag.cur === 0);
+assert(take(u, { type: W.SCOPE_8X }) && u.bag.scope[1] === 4 && u.bag.scope[0] === 3);
+const drops = [];
+assert(take(u, { type: W.SHOTGUN }, drops) && u.bag.gun[0] === 2);
+assert.deepStrictEqual(drops, [W.RIFLE, W.SCOPE_4X]);
+assert(!take(u, { type: W.PISTOL }) && !take(u, { type: W.SNIPER }));
+select(u, 1); assert(u.bag.cur === 1);
+select(u, 3); assert(u.bag.cur === 3);
+select(u, 9); assert(u.bag.cur === 3);
 // ghar ke darwaze khule hain, andar ka loot deewar me nahi
 for (const [hx, hz] of W.houses) {
   assert(!inWall(hx - 1.5, hz + W.HOUSE_D, 0.4) && !inWall(hx + 1.5, hz - W.HOUSE_D, 0.4), 'darwaza band');
@@ -88,7 +95,7 @@ server.on('listening', () => {
     else if (m.t === 'welcome') squad.welcomes++;
   };
   const mateFlag = d => {
-    for (let i = 0, o = 13; i < d[12]; i++, o += 10) if (d[o + 6] & 4) squad.mates++;
+    for (let i = 0, o = 17; i < d[16]; i++, o += 10) if (d[o + 6] & 4) squad.mates++;
   };
   client({ mode: 'create' }, onSquad, mateFlag);
   client({ mode: 'code', code: 'XXXXX' }, m => { if (m.t === 'error') squad.error = m.msg; });
