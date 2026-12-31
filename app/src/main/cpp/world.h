@@ -19,6 +19,18 @@ const Rect HOUSE_SOLIDS[] = {
 };
 const Loot HOUSE_LOOT[] = {{0, -1.5f, 0}, {0, 0.5f, -2.4f}, {0, 4.5f, -0.5f}};
 
+struct Prop { int type; float x, z, s; };
+struct Area { int kind; float x, z; };
+enum PropType { TREE_A, TREE_B, PINE, ROCK_BIG, ROCK_TALL, BUSH, GRASS, FLOWER, LOG, TENT, CAMPFIRE, PROP_TYPES };
+enum AreaKind { BAZAAR, VILLAGE, ROCKS, FOREST, DEPOT, LAKE, CAMP };
+// takkar ka aadha naap (0 = aar-paar ja sakte hain)
+const float PROP_SOLID[PROP_TYPES] = {0.35f, 0.4f, 0.4f, 1.3f, 1.1f, 0, 0, 0, 1.1f, 1.4f, 0};
+
+inline void addProp(std::vector<Rect>& solids, const Prop& p) {
+    const float half = PROP_SOLID[p.type] * p.s;
+    if (half > 0) solids.push_back({p.x, p.z, half * 2, half * 2});
+}
+
 inline bool insideHouse(const Spot& h, float x, float z) { return std::fabs(x - h.x) < 6 && std::fabs(z - h.z) < 4.5f; }
 
 inline void addHouse(std::vector<Rect>& solids, const Spot& h) {

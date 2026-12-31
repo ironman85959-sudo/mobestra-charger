@@ -154,12 +154,16 @@ def gun_mesh(name, scale):
 models = [gltf_mesh(find(n + '.glb'), 1.5) for n in ['wall', 'wall-doorway-square', 'wall-window-square', 'floor', 'roof-flat-square']]
 models += [gltf_mesh(find(n + '.gltf'), s) for n, s in [('bed_single_A', 1.0), ('chair_A', 1.1), ('table_medium', 0.9), ('cabinet_medium', 1.2), ('Box_A', 1.0)]]
 models += [gun_mesh('Pistol_1', 0.45), gun_mesh('AssaultRifle_1', 0.42), gun_mesh('Shotgun_1', 0.3), gltf_mesh(find('Box_B.gltf'), 1.2)]
-# har character: 19 pair ke frame (khada, aage 6, peeche 4, bayein 4, daayein 4) + 2 dhad (pistol, lambi gun)
+# ped, patthar, jhaadi (ids ka order world.h ke PropType jaisa)
+for n, s in [('tree_default', 3.4), ('tree_oak', 4.2), ('tree_pineRoundA', 4.4), ('rock_largeA', 3.6), ('rock_tallA', 3.0),
+             ('plant_bush', 4.0), ('grass_large', 2.6), ('flower_redA', 2.2), ('log_large', 2.6), ('tent_detailedOpen', 4.5), ('campfire_stones', 2.4)]:
+    models.append(gltf_mesh(find(n + '.glb'), s))
+# har character: 20 pair ke frame (aakhri = baithna) (khada, aage 6, peeche 4, bayein 4, daayein 4) + 2 dhad (pistol, lambi gun)
 HEROES = ['Rogue_Hooded', 'Knight', 'Barbarian', 'Mage', 'Rogue']   # MainActivity ke naamon ka yahi order
 MOVES = [('Idle', 1), ('Running_A', 6), ('Walking_Backwards', 4), ('Running_Strafe_Left', 4), ('Running_Strafe_Right', 4)]
 HOLDS = ['1H_Ranged_Aiming', '2H_Ranged_Aiming']
 S = 0.95
-frames = [(name, k / n) for name, n in MOVES for k in range(n)]
+frames = [(name, k / n) for name, n in MOVES for k in range(n)] + [('Sit_Chair_Idle', 0.0)]
 for who in HEROES:
     path = find(who + '.glb')
     for name, frac in frames:
@@ -180,7 +184,7 @@ base = where('hips', 'Idle', 0)
 vec = lambda v: '{%.3ff, %.3ff, %.3ff}' % tuple(v)
 with open(os.path.join(os.path.dirname(OUT), '..', 'cpp', 'anim_data.h'), 'w') as f:
     f.write('// tools/make_models.py ne banaya; haath se mat badlo\n#pragma once\n')
-    f.write('const int STATIC_MODELS = 14, LEG_FRAMES = %d, HERO_MODELS = %d, HEROES = %d;\n' % (len(frames), len(frames) + 2, len(HEROES)))
+    f.write('const int STATIC_MODELS = 25, LEG_FRAMES = %d, HERO_MODELS = %d, HEROES = %d;\n' % (len(frames), len(frames) + 2, len(HEROES)))
     f.write('const float HIP_SHIFT[%d][3] = {%s};\n' % (len(frames), ', '.join(vec(where('hips', n, k) - base) for n, k in frames)))
     f.write('const float HAND[2][3] = {%s};\n' % ', '.join(vec(where('handslot.r', 'Idle', 0, h)) for h in HOLDS))
 

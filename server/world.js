@@ -13,10 +13,43 @@ const HOUSE_SOLIDS = [ // x, z, chaudai, gehrai
 ];
 const HOUSE_LOOT = [[-1.5, 0], [0.5, -2.4], [4.5, -0.5]];
 
-// 4 gaon (chaar disha me) aur beech me 2 ghar
+const MAP = 230; // map ki radius (metre)
+const BAZAAR = 0, VILLAGE = 1, ROCKS = 2, FOREST = 3, DEPOT = 4, LAKE = 5, CAMP = 6; // world.h ke AreaKind
+const areas = [ // naam, x, z, kism, kitne ghar
+  ['Beech Bazaar', 0, 0, BAZAAR, 4], ['Dhaan Nagar', 140, 0, VILLAGE, 6], ['Patthar Tila', -140, 0, ROCKS, 2],
+  ['Jungle Basti', 0, 140, FOREST, 3], ['Lakdi Godown', 0, -140, DEPOT, 3], ['Neel Jheel', 100, 100, LAKE, 2],
+  ['Tambu Camp', -100, -100, CAMP, 1], ['Upar Gaon', -100, 100, VILLAGE, 4], ['Niche Gaon', 100, -100, VILLAGE, 4],
+];
+const houseSpots = [[-22, -20], [22, -20], [-22, 20], [22, 20], [0, -34], [0, 34]];
 const houses = [];
-for (const [cx, cz] of [[75, 0], [-75, 0], [0, 75], [0, -75]])
-  for (const [dx, dz] of [[-11, -10], [11, -10], [-11, 10], [11, 10]]) houses.push([cx + dx, cz + dz]);
-houses.push([0, 16], [0, -16]);
+for (const [, cx, cz, kind, count] of areas)
+  for (let i = 0; i < count; i++) {
+    const [dx, dz] = houseSpots[kind === LAKE || kind === CAMP ? i + 4 : i];
+    houses.push([cx + dx, cz + dz]);
+  }
 
-module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses };
+// ped-patthar: 0-2 ped, 3-4 patthar, 5 jhaadi, 6 ghaas, 7 phool, 8 lattha, 9 tambu, 10 aag
+const PROP_SOLID = [0.35, 0.4, 0.4, 1.3, 1.1, 0, 0, 0, 1.1, 1.4, 0];
+let seed = 7;
+const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647; // har baar ek jaisa map
+const props = [];
+function cluster(cx, cz, count, spread, types) {
+  for (let i = 0; i < count; i++) {
+    const r = Math.sqrt(rand()) * spread, t = rand() * Math.PI * 2, s = 0.8 + rand() * 0.5;
+    const x = +(cx + Math.cos(t) * r).toFixed(1), z = +(cz + Math.sin(t) * r).toFixed(1), type = types[i % types.length];
+    const pad = PROP_SOLID[type] * s + 1.2;
+    if (Math.hypot(x, z) > MAP - 3) continue;
+    if (houses.some(([hx, hz]) => Math.abs(x - hx) < 6 + pad && Math.abs(z - hz) < 4.5 + pad)) continue;
+    if (PROP_SOLID[type] && areas.some(a => a[3] === LAKE && Math.hypot(x - a[1], z - a[2]) < 12)) continue;
+    props.push([type, x, z, +s.toFixed(2)]);
+  }
+}
+cluster(0, 140, 190, 45, [0, 1, 2, 5]);
+cluster(-140, 0, 80, 40, [3, 4, 3]);
+cluster(0, -140, 25, 30, [8, 5]);
+cluster(-100, -100, 14, 18, [9, 10, 8]);
+cluster(100, 100, 14, 24, [9, 0, 10]);
+cluster(0, 0, 420, MAP, [0, 2, 5, 3, 1]);
+cluster(0, 0, 1400, MAP, [6, 6, 7, 6, 5]);
+
+module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID };

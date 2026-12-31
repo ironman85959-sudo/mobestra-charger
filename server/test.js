@@ -7,8 +7,8 @@ const W = require('./world');
 const { startServer, take, switchGun, inWall } = require('./server');
 
 // loot ke niyam
-const u = { hp: 40, ammo: 0, weapon: W.PISTOL, owned: 1 };
-assert(take(u, { type: W.HEALTH }) && u.hp === 90);
+const u = { hp: 40, ammo: 0, weapon: W.PISTOL, owned: 1, meds: 1 };
+assert(take(u, { type: W.HEALTH }) && u.meds === 2);
 assert(take(u, { type: W.AMMO }) && u.ammo === 20);
 assert(take(u, { type: W.RIFLE }) && u.weapon === W.RIFLE);
 assert(take(u, { type: W.SHOTGUN }) && u.weapon === W.RIFLE && !take(u, { type: W.SHOTGUN }));
@@ -41,7 +41,7 @@ server.on('listening', () => {
     else if (m.t === 'welcome') squad.welcomes++;
   };
   const mateFlag = d => {
-    for (let i = 0, o = 10; i < d[9]; i++, o += 7) if (d[o + 6] & 4) squad.mates++;
+    for (let i = 0, o = 12; i < d[11]; i++, o += 8) if (d[o + 6] & 4) squad.mates++;
   };
   client({ mode: 'create' }, onSquad, mateFlag);
   client({ mode: 'code', code: 'XXXXX' }, m => { if (m.t === 'error') squad.error = m.msg; });

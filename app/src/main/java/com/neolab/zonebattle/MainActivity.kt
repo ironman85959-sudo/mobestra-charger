@@ -58,7 +58,16 @@ object Native {
     external fun hp(): Int
     external fun radius(): Int
     external fun botCount(): Int
-    external fun joinWorld(crates: FloatArray, houses: FloatArray, radius: Float)
+    external fun joinWorld(crates: FloatArray, houses: FloatArray, props: FloatArray, areas: FloatArray, radius: Float)
+    external fun setStance(stance: Int)
+    external fun useMed()
+    external fun meds(): Int
+    external fun heal(): Int
+    external fun myX(): Float
+    external fun myZ(): Float
+    external fun addSpark(x: Float, z: Float)
+    external fun takeHits(): FloatArray
+    external fun project(x: Float, y: Float, z: Float): FloatArray
     external fun snapshot(data: ByteArray)
     external fun netHp(): Int
     external fun netAlive(): Int
@@ -70,6 +79,15 @@ object Native {
     external fun setSkin(skin: Int)
     external fun switchGun()
 }
+
+class Place(val name: String, val x: Float, val z: Float)
+
+/** game.h ke areas se milta hai */
+val PRACTICE_PLACES = listOf(Place("Beech Bazaar", 0f, 0f), Place("Jungle Basti", 0f, 60f), Place("Patthar Tila", -60f, 0f),
+    Place("Lakdi Godown", 60f, 0f), Place("Neel Jheel", 45f, 48f), Place("Tambu Camp", -45f, -48f))
+
+/** Screen par udta damage number. */
+class Damage(val x: Float, val z: Float, val amount: Int, val kill: Boolean, val born: Long = System.currentTimeMillis())
 
 /** native.cpp ke HEROES ka yahi order */
 val HERO_NAMES = arrayOf("HUNTER", "KNIGHT", "BARBARIAN", "MAGE", "SCOUT")
@@ -96,6 +114,10 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
     var host = false
     var players = 0
     var skin = 0
+    var places: List<Place> = PRACTICE_PLACES
+    var mapSize = 90f
+    var stance = 0
+    val damages = ArrayList<Damage>()
     private var socket: WebSocket? = null
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
@@ -112,7 +134,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
         override fun run() {
             if (mode != Mode.ONLINE) return
             socket?.send(JSONObject().put("t", "in").put("x", x.toDouble()).put("z", z.toDouble())
-                .put("f", fire).put("a", aim.toDouble()).toString())
+                .put("f", fire).put("a", aim.toDouble()).put("s", stance).toString())
             main.postDelayed(this, 66)
         }
     }
@@ -155,6 +177,8 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
 
     fun switchGun() { socket?.send("{\"t\":\"switch\"}") }
 
+    fun heal() { socket?.send("{\"t\":\"heal\"}") }
+
     fun startMatch() { socket?.send("{\"t\":\"start\"}") }
 
     private fun numbers(list: JSONArray, each: Int) =
@@ -172,9 +196,22 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
                 val crates = numbers(m.getJSONArray("walls"), 3)
                 val houses = numbers(m.getJSONArray("houses"), 2)
                 val radius = m.getDouble("map").toFloat()
-                surface.queueEvent { Native.joinWorld(crates, houses, radius) }
+                val props = numbers(m.getJSONArray("props"), 4)
+                val areas = m.getJSONArray("areas")
+                val list = (0 until areas.length()).map { areas.getJSONArray(it) }
+                places = list.map { Place(it.getString(0), it.getDouble(1).toFloat(), it.getDouble(2).toFloat()) }
+                val kinds = FloatArray(list.size * 3) { list[it / 3].getDouble(1 + (if (it % 3 == 0) 2 else it % 3 - 1)).toFloat() }
+                mapSize = radius
+                damages.clear()
+                surface.queueEvent { Native.joinWorld(crates, houses, props, kinds, radius) }
                 show(Mode.ONLINE)
                 main.post(sender)
+            }
+            "hit" -> {
+                val x = m.getDouble("x").toFloat()
+                val z = m.getDouble("z").toFloat()
+                damages.add(Damage(x, z, m.getInt("d"), m.optBoolean("k")))
+                surface.queueEvent { Native.addSpark(x, z) }
             }
             "error" -> end(m.optString("msg"))
             "end" -> end(if (m.optBoolean("win")) "VICTORY!" else "Aap #${m.optInt("place")} rahe")
@@ -220,6 +257,75 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private val playing get() = net.mode == Mode.ONLINE || (net.mode == Mode.OFFLINE && Native.state() == 1)
 
     private var scope = false
+    private var lastHp = 100
+    private var hurtAt = 0L
+    private var markAt = 0L
+
+    private fun medSpot() = floatArrayOf(unit * 5.4f, height - unit * 1.3f, unit * 0.8f)
+    private fun sitSpot() = floatArrayOf(width - unit * 4.7f, height - unit * 3.5f, unit * 0.65f)
+    private fun lieSpot() = floatArrayOf(width - unit * 6.3f, height - unit * 2.2f, unit * 0.65f)
+
+    private fun setStance(value: Int) {
+        net.stance = value
+        Native.setStance(value)
+    }
+
+    /** upar bayein: map, zone ka gola aur aap kahan ho */
+    private fun minimap(canvas: Canvas, zone: Float) {
+        val r = unit * 1.45f
+        val cx = unit * 1.7f
+        val cy = unit * 1.7f
+        val size = if (net.mode == Mode.ONLINE) net.mapSize else 90f
+        val places = if (net.mode == Mode.ONLINE) net.places else PRACTICE_PLACES
+        val k = r / size
+        paint.style = Paint.Style.FILL
+        paint.color = 0xB0203A28.toInt()
+        canvas.drawCircle(cx, cy, r, paint)
+        paint.color = 0xFFC2A878.toInt()
+        for (p in places) canvas.drawCircle(cx + p.x * k, cy + p.z * k, unit * 0.11f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = unit * 0.07f
+        paint.color = 0xFF33A8FF.toInt()
+        canvas.drawCircle(cx, cy, minOf(zone * k, r), paint)
+        val x = Native.myX()
+        val z = Native.myZ()
+        val px = cx + x * k
+        val py = cy + z * k
+        paint.color = 0xFFFFD23F.toInt()
+        canvas.drawLine(px, py, px + sin(yaw) * unit * 0.45f, py + cos(yaw) * unit * 0.45f, paint)
+        paint.style = Paint.Style.FILL
+        canvas.drawCircle(px, py, unit * 0.14f, paint)
+        val near = places.minByOrNull { hypot(x - it.x, z - it.z) }
+        if (near != null && hypot(x - near.x, z - near.z) < 45f) chip(canvas, cx, cy + r + unit * 0.55f, unit * 1.45f, near.name)
+    }
+
+    /** udte damage number aur hit ka nishaan */
+    private fun effects(canvas: Canvas) {
+        val now = System.currentTimeMillis()
+        val fresh = Native.takeHits()
+        for (i in 0 until fresh.size / 4)
+            net.damages.add(Damage(fresh[i * 4], fresh[i * 4 + 1], fresh[i * 4 + 2].toInt(), fresh[i * 4 + 3] > 0f))
+        for (d in net.damages) if (d.born > markAt) markAt = d.born
+        net.damages.removeAll { now - it.born > 900 }
+        for (d in net.damages) {
+            val age = (now - d.born) / 900f
+            val at = Native.project(d.x, 2.6f + age * 1.4f, d.z)
+            if (at[0] < 0f) continue
+            paint.textSize = unit * (if (d.kill) 0.75f else 0.6f)
+            paint.color = if (d.kill) 0xFFFF4D4D.toInt() else 0xFFFFE066.toInt()
+            paint.setShadowLayer(5f, 0f, 2f, Color.BLACK)
+            canvas.drawText(if (d.kill) "${d.amount}  KILL!" else "${d.amount}", at[0] * width, at[1] * height, paint)
+            paint.clearShadowLayer()
+        }
+        if (now - markAt < 180) {  // hit marker
+            paint.color = Color.WHITE
+            paint.strokeWidth = unit * 0.08f
+            val midX = width / 2f
+            val midY = height / 2f
+            for ((dx, dy) in listOf(1f to 1f, -1f to 1f, 1f to -1f, -1f to -1f))
+                canvas.drawLine(midX + dx * unit * 0.2f, midY + dy * unit * 0.2f, midX + dx * unit * 0.5f, midY + dy * unit * 0.5f, paint)
+        }
+    }
 
     // gol buttons ki jagah (x, y, radius)
     private fun fireSpot() = floatArrayOf(width - unit * 2.3f, height - unit * 2.5f, unit * 1.15f)
@@ -300,11 +406,34 @@ class Hud(context: Context, private val net: Online) : View(context) {
         paint.color = 0xAAFFFFFF.toInt()
         canvas.drawCircle(cx + moveX * u, cy + moveZ * u, u * 0.6f, paint)
 
+        val zoneNow = (if (offline) Native.radius() else Native.netRadius()).toFloat()
+        val health = if (offline) Native.hp() else Native.netHp()
+        if (health < lastHp) hurtAt = System.currentTimeMillis()
+        lastHp = health
+        val outside = hypot(Native.myX(), Native.myZ()) > zoneNow
+        // chot ya zone ke bahar: kinare laal
+        if (outside || System.currentTimeMillis() - hurtAt < 350) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = u * 0.9f
+            paint.color = 0x66E3342F
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            paint.style = Paint.Style.FILL
+        }
+        if (outside) chip(canvas, midX, u * 1.8f, u * 2.8f, "SAFE ZONE ME JAO!")
+        effects(canvas)
+        minimap(canvas, zoneNow)
+
         val gun = Native.weapon().coerceIn(0, 2)
         val more = Native.owned() and (1 shl gun).inv() != 0
         round(canvas, fireSpot(), if (fireId >= 0) 0xEEE63946.toInt() else 0xAAE63946.toInt(), "FIRE")
         round(canvas, scopeSpot(), if (scope) 0xEEFFB703.toInt() else 0x99101828.toInt(), "SCOPE")
         round(canvas, gunSpot(), if (more) 0xCC1D7CF2.toInt() else 0x66101828, "BADLO")
+        round(canvas, sitSpot(), if (net.stance == 1) 0xEEFFB703.toInt() else 0x99101828.toInt(), "BAITHO")
+        round(canvas, lieSpot(), if (net.stance == 2) 0xEEFFB703.toInt() else 0x99101828.toInt(), "LETO")
+        val meds = Native.meds()
+        round(canvas, medSpot(), if (meds > 0) 0xCC168F80.toInt() else 0x66101828, "MEDKIT $meds")
+        val healing = Native.heal()
+        if (healing > 0) chip(canvas, midX, height - u * 2.35f, u * 2f, "ILAAJ ${healing - 1}%")
 
         // HP aur bandook
         val hp = (if (offline) Native.hp() else Native.netHp()).coerceIn(0, 100)
@@ -325,12 +454,14 @@ class Hud(context: Context, private val net: Online) : View(context) {
         val left = if (offline) "DUSHMAN ${Native.botCount()}" else "ZINDA ${Native.netAlive()}"
         chip(canvas, midX - u * 1.9f, u * 0.7f, u * 1.7f, left)
         chip(canvas, midX + u * 1.9f, u * 0.7f, u * 1.7f, "ZONE ${zone}m")
-        chip(canvas, u * 0.9f, u * 0.7f, u * 0.6f, "✕")
+        chip(canvas, width - u * 0.9f, u * 0.7f, u * 0.6f, "✕")
     }
 
     fun releaseAll() {
         stickId = -1; fireId = -1; lookId = -1; moveX = 0f; moveZ = 0f
         setScope(false)
+        setStance(0)
+        lastHp = 100
         Native.setMove(0f, 0f); Native.setFiring(false)
         net.input(0f, 0f, false, yaw)
     }
@@ -350,7 +481,10 @@ class Hud(context: Context, private val net: Online) : View(context) {
             val px = e.getX(i)
             val py = e.getY(i)
             when {
-                px < unit * 1.6f && py < unit * 1.4f -> { quit(); return true }
+                px > width - unit * 1.7f && py < unit * 1.4f -> { quit(); return true }
+                hit(medSpot(), px, py) -> if (net.mode == Mode.ONLINE) net.heal() else Native.useMed()
+                hit(sitSpot(), px, py) -> setStance(if (net.stance == 1) 0 else 1)
+                hit(lieSpot(), px, py) -> setStance(if (net.stance == 2) 0 else 2)
                 hit(scopeSpot(), px, py) -> setScope(!scope)
                 hit(gunSpot(), px, py) -> if (net.mode == Mode.ONLINE) net.switchGun() else Native.switchGun()
                 px < width / 2 -> { stickId = e.getPointerId(i); stickX = px; stickY = py }
@@ -480,7 +614,7 @@ class MainActivity : Activity() {
                 card.row(button("▶  QUICK MATCH", "#E63946", "#FF7B39") { net.connect("quick") })
                 card.row(button("DOSTO KA ROOM BANAO", "#1D7CF2", "#36B3F5") { net.connect("create") })
                 card.row(button("ROOM CODE SE JUDO", "#168F80", "#34C3A6") { askCode() })
-                card.row(button("PRACTICE (offline)", "#4A5068", "#6B7390") { Native.restart(); net.show(Mode.OFFLINE) })
+                card.row(button("PRACTICE (offline)", "#4A5068", "#6B7390") { net.damages.clear(); Native.restart(); net.show(Mode.OFFLINE) })
                 place(card, Gravity.CENTER_VERTICAL or Gravity.START)
                 // neeche daayein: character chuno
                 val chooser = LinearLayout(this).apply { setGravity(Gravity.CENTER) }

@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <map>
+#include <mutex>
 #include "anim_data.h"
 #include "game.h"
 #include "net.h"
@@ -12,7 +12,7 @@
 namespace {
 
 // models.bin ke pehle 14; uske baad characters (anim_data.h)
-enum Model { WALL, DOORWAY, WINDOW, FLOOR, ROOF, BED, CHAIR, TABLE, CABINET, CRATE, GUN_PISTOL, GUN_RIFLE, GUN_SHOTGUN, AMMOBOX };
+enum Model { WALL, DOORWAY, WINDOW, FLOOR, ROOF, BED, CHAIR, TABLE, CABINET, CRATE, GUN_PISTOL, GUN_RIFLE, GUN_SHOTGUN, AMMOBOX, PROPS };
 
 Game game;
 GLuint program = 0;
@@ -31,10 +31,19 @@ std::vector<Rect> netCrates;
 std::vector<Spot> netHouses;
 float mapRadius = 150;
 std::chrono::steady_clock::time_point snapAt;
-std::atomic<int> netHp{100}, netAlive{0}, netRadius{150}, netWeapon{0}, netAmmo{24}, netOwned{1};
+std::atomic<int> netHp{100}, netAlive{0}, netRadius{150}, netWeapon{0}, netAmmo{24}, netOwned{1}, netMeds{1}, netHeal{0};
+std::atomic<float> netX{0}, netZ{0};
+std::vector<Prop> netProps;
+std::vector<Area> netAreas;
+
+// goli lagne ki chingari, aur screen par damage number ke liye jaankari
+struct Spark { float x, z, born; };
+std::vector<Spark> sparks;
+std::mutex shared;          // neeche ki do cheezein UI thread bhi padhta hai
+std::vector<float> newHits;  // x, z, damage, kill
 
 struct Mat { float m[16]; };  // column-major, jaisa OpenGL chahta hai
-Mat viewProjection{};
+Mat viewProjection{}, screenMatrix{};
 
 Mat multiply(const Mat& a, const Mat& b) {
     Mat r{};
@@ -148,9 +157,9 @@ void box(float x, float y, float z, float w, float h, float d, unsigned color, f
     }
 }
 
-void model(size_t id, float x, float y, float z, float angle = 0, float sx = 1, float sy = 1, float sz = 1, unsigned tint = 0xFFFFFF) {
+void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     if (id >= meshBuffer.size()) return;
-    Mat mvp = multiply(viewProjection, placed(x, y, z, sx, sy, sz, angle));
+    Mat mvp = multiply(viewProjection, world);
     glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
     glUniform4f(colorLoc, ((tint >> 16) & 255) / 255.0f, ((tint >> 8) & 255) / 255.0f, (tint & 255) / 255.0f, 1);
     glBindBuffer(GL_ARRAY_BUFFER, meshBuffer[id]);
@@ -158,6 +167,16 @@ void model(size_t id, float x, float y, float z, float angle = 0, float sx = 1, 
     glEnableVertexAttribArray(colLoc);
     glVertexAttribPointer(colLoc, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, reinterpret_cast<const void*>(12));
     glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(meshData[id].size() / 16));
+}
+
+void model(size_t id, float x, float y, float z, float angle = 0, float sx = 1, float sy = 1, float sz = 1, unsigned tint = 0xFFFFFF) {
+    draw3d(id, placed(x, y, z, sx, sy, sz, angle), tint);
+}
+
+// X-axis par jhukav (letne ke liye)
+Mat pitched(float x, float y, float z, float p) {
+    const float s = std::sin(p), c = std::cos(p);
+    return Mat{{1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, x, y, z, 1}};
 }
 
 float seconds() {
@@ -176,19 +195,110 @@ int legFrame(float angle, float vx, float vz) {
     return (right < 0 ? 11 : 15) + static_cast<int>(t * 8) % 4;
 }
 
-void soldier(float x, float z, float angle, int skin, int weapon, float vx, float vz, unsigned marker) {
-    const int frame = legFrame(angle, vx, vz), hold = weapon == PISTOL ? 0 : 1;
+// stance: 0 khada, 1 baitha, 2 leta
+void soldier(float x, float z, float angle, int skin, int weapon, float vx, float vz, unsigned marker, int stance = 0, bool flash = false) {
+    int frame = legFrame(angle, vx, vz);
+    const int hold = weapon == PISTOL ? 0 : 1;
+    float lift = 0;
+    if (stance == 1) {
+        if (frame == 0) frame = LEG_FRAMES - 1;  // baithne wala frame
+        else lift = -0.3f;
+    }
     const size_t base = STATIC_MODELS + (skin % HEROES) * HERO_MODELS;
-    const float s = std::sin(angle), c = std::cos(angle);
-    // local point ko duniya me
-    auto wx = [&](float lx, float lz) { return x + lx * c + lz * s; };
-    auto wz = [&](float lx, float lz) { return z - lx * s + lz * c; };
-    const float* hip = HIP_SHIFT[frame];
     if (marker) box(x, 0.03f, z, 0.9f, 0.04f, 0.9f, marker, angle);
-    model(base + frame, x, 0, z, angle);
-    model(base + LEG_FRAMES + hold, wx(hip[0], hip[2]), hip[1], wz(hip[0], hip[2]), angle);
+    Mat root = placed(x, lift, z, 1, 1, 1, angle);
+    const float tip = stance == 2 ? 1.45f : 0;
+    if (stance == 2) root = multiply(root, pitched(0, 0.35f, -1.0f, tip));
+    const float* hip = HIP_SHIFT[frame];
     const float* hand = HAND[hold];
-    model(GUN_PISTOL + weapon, wx(hand[0] + hip[0], hand[2] + hip[2]), hand[1] + hip[1], wz(hand[0] + hip[0], hand[2] + hip[2]), angle);
+    draw3d(base + frame, root);
+    draw3d(base + LEG_FRAMES + hold, multiply(root, placed(hip[0], hip[1], hip[2], 1, 1, 1, 0)));
+    const Mat gun = multiply(root, pitched(hand[0] + hip[0], hand[1] + hip[1], hand[2] + hip[2], -tip));
+    draw3d(GUN_PISTOL + weapon, gun);
+    if (flash) {  // muh se aag
+        const float z0 = weapon == PISTOL ? 0.85f : 1.35f;
+        const float fx = gun.m[8] * z0 + gun.m[12], fy = gun.m[9] * z0 + gun.m[13] + 0.1f, fz = gun.m[10] * z0 + gun.m[14];
+        const float spin = seconds() * 40;
+        box(fx, fy, fz, 0.34f, 0.12f, 0.34f, 0xFF9F1C, spin);
+        box(fx, fy, fz, 0.12f, 0.34f, 0.12f, 0xFFF3B0, spin);
+        box(fx, fy, fz, 0.2f, 0.2f, 0.2f, 0xFFD23F, -spin);
+    }
+}
+
+void prop(const Prop& p) {
+    // model ke neele-hare rang ko asli patton aur patthar jaisa karo
+    const unsigned tint = p.type == ROCK_BIG || p.type == ROCK_TALL ? 0xB4AC9C : p.type == TENT || p.type == FLOWER || p.type == CAMPFIRE ? 0xFFFFFF : 0xF2D45C;
+    model(PROPS + p.type, p.x, 0, p.z, p.x * 1.7f, p.s, p.s, p.s, tint);
+}
+
+// ilaake ke hisaab se zameen ka rang, raaste aur jheel
+void terrain(float px, float pz, float size, const std::vector<Area>& areas) {
+    box(0, -0.5f, 0, size, 1, size, 0x5BA455);
+    for (int i = -12; i <= 12; i++)  // ghaas ke halke-gehre tukde
+        for (int k = -12; k <= 12; k++) {
+            const float x = i * 19.0f + ((i * 7 + k * 13) % 5), z = k * 19.0f + ((i * 3 + k * 11) % 7);
+            if ((i + k * 3) % 3 == 0 && std::fabs(x - px) < 70 && std::fabs(z - pz) < 70)
+                box(x, 0.002f, z, 11, 0.004f, 9, (i + k) % 2 ? 0x529A4D : 0x6BB05E, (i * k) * 0.3f);
+        }
+    for (const auto& a : areas) {
+        const float len = std::hypot(a.x, a.z);
+        if (len > 1) box(a.x / 2, 0.010f, a.z / 2, 4.5f, 0.012f, len, 0xC2A878, std::atan2(a.x, a.z));  // raasta
+        const unsigned ground = a.kind == ROCKS ? 0x8D8F86 : a.kind == FOREST ? 0x3E7A41 : a.kind == DEPOT ? 0x9C8B6E
+                              : a.kind == CAMP ? 0xB59A6A : a.kind == LAKE ? 0xD9C98F : 0xB8A17A;
+        const float wide = a.kind == BAZAAR ? 22 : 34;
+        box(a.x, 0.018f, a.z, wide, 0.012f, wide, ground);
+        box(a.x, 0.020f, a.z, wide, 0.012f, wide, ground, 0.785f);
+        if (a.kind == LAKE) {
+            box(a.x, 0.032f, a.z, 20, 0.014f, 20, 0x2F86C9);
+            box(a.x, 0.034f, a.z, 20, 0.014f, 20, 0x3A95D6, 0.785f);
+        }
+    }
+    // door ke pahaad, taaki kinara khaali na lage
+    for (int i = 0; i < 28; i++) {
+        const float t = i * 0.2244f, r = size * 0.56f, h = 14 + (i * 7) % 13;
+        box(std::cos(t) * r, h / 2 - 1, std::sin(t) * r, 26, h, 26, i % 2 ? 0x4E7D5B : 0x5D8C68, t + 0.6f);
+    }
+}
+
+void bullet(float x, float z, float angle, bool mine) {  // lambi lakeer (tracer)
+    box(x, 1.15f, z, 0.07f, 0.07f, 1.3f, mine ? 0xFFF176 : 0xFF6B4A, angle);
+}
+
+void drawSparks() {
+    const float now = seconds();
+    for (const auto& k : sparks) {
+        const float age = now - k.born, size = 0.2f * (1 - age / 0.4f);
+        if (size <= 0) continue;
+        for (int i = 0; i < 7; i++) {
+            const float t = i * 0.9f + k.x, out = age * 4;
+            box(k.x + std::cos(t) * out, 1.3f + std::sin(i * 2.1f) * out * 0.6f, k.z + std::sin(t) * out, size, size, size, i % 2 ? 0xE0243A : 0xFFB703, t);
+        }
+    }
+    sparks.erase(std::remove_if(sparks.begin(), sparks.end(), [now](const Spark& k) { return now - k.born > 0.4f; }), sparks.end());
+}
+
+// safe zone ki neeli paardarshi deewar (sabse aakhir me draw karo)
+void zoneWall(float radius, float px, float pz) {
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    const int parts = 120;
+    const float len = 6.2831853f * radius / parts;
+    for (int i = 0; i < parts; i++) {
+        const float a = i * 6.2831853f / parts, x = std::cos(a) * radius, z = std::sin(a) * radius;
+        if (std::fabs(x - px) > 90 || std::fabs(z - pz) > 90) continue;
+        const float pulse = 0.22f + 0.07f * std::sin(seconds() * 3 + i * 0.4f);
+        Mat mvp = multiply(viewProjection, placed(x, 4, z, 0.06f, 8, len, -a));
+        glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
+        glDisableVertexAttribArray(colLoc);
+        glVertexAttrib4f(colLoc, 1, 1, 1, 1);
+        glUniform4f(colorLoc, 0.2f, 0.65f, 1.0f, pulse);
+        glDrawArrays(GL_TRIANGLES, 12, 12);  // bas andar-bahar wale do face
+    }
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 void house(const Spot& h, bool roof) {
@@ -228,20 +338,18 @@ void item(const Loot& l) {
     }
 }
 
-void ring(float radius, int posts) {
-    for (int i = 0; i < posts; i++) {
-        const float a = i * 6.283f / posts;
-        box(std::cos(a) * radius, 1.5f, std::sin(a) * radius, 0.25f, 3, 0.25f, 0x2AA8FF);
-    }
-}
-
-// zameen, ghar, crate: dono mode me ek jaisa. (px, pz) = player
-void scenery(float px, float pz, float size, const std::vector<Spot>& houses, const std::vector<Rect>& crates) {
-    box(0, -0.5f, 0, size, 1, size, 0x4F9D55);
+// zameen, ghar, crate, ped: dono mode me ek jaisa. (px, pz) = player
+void scenery(float px, float pz, float size, const std::vector<Spot>& houses, const std::vector<Rect>& crates,
+             const std::vector<Prop>& props, const std::vector<Area>& areas) {
+    terrain(px, pz, size, areas);
     for (const auto& h : houses)
         if (std::fabs(h.x - px) < 70 && std::fabs(h.z - pz) < 70) house(h, !insideHouse(h, px, pz));
     for (const auto& c : crates)
         if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, 4, c.d / 0.46f, 0xC48A52);
+    for (const auto& p : props) {
+        const float reach = p.type == GRASS || p.type == FLOWER ? 30 : 75;  // chhoti ghaas sirf paas me
+        if (std::fabs(p.x - px) < reach && std::fabs(p.z - pz) < reach) prop(p);
+    }
 }
 
 bool indoors(const std::vector<Spot>& houses, float x, float z) {
@@ -257,8 +365,7 @@ void drawOnline() {
     for (const auto& u : snap.units)
         if (u.id == snap.me) { NetUnit m = between(prevSnap, u, t); px = m.x; pz = m.z; }
     setCamera(px, pz, game.aim, indoors(netHouses, px, pz));
-    scenery(px, pz, mapRadius * 2 + 20, netHouses, netCrates);
-    ring(snap.radius, 180);
+    scenery(px, pz, mapRadius * 2 + 20, netHouses, netCrates, netProps, netAreas);
     for (const auto& l : snap.loot) item(l);
     for (const auto& u : snap.units) {
         const bool mine = u.id == snap.me;
@@ -269,27 +376,38 @@ void drawOnline() {
             for (const auto& p : prevSnap.units)
                 if (p.id == u.id) { vx = u.x - p.x; vz = u.z - p.z; }
         soldier(n.x, n.z, mine ? game.aim.load() : n.angle, u.skin, u.weapon, vx, vz,
-                mine ? 0xFFD23F : (u.mate ? 0x2D9CFF : 0xE63946));
+                mine ? 0xFFD23F : (u.mate ? 0x2D9CFF : 0xE63946), u.stance, u.flash);
     }
-    for (const auto& k : snap.shots) box(k.x, 1.15f, k.z, 0.14f, 0.14f, 0.14f, k.mine ? 0xFFF176 : 0xFF5252);
+    for (const auto& k : snap.shots) bullet(k.x, k.z, k.angle, k.mine);
+    drawSparks();
+    zoneWall(snap.radius, px, pz);
 }
 
 void drawPractice() {
     const float px = game.me.x, pz = game.me.z;
     setCamera(px, pz, game.aim, indoors(game.houses, px, pz));
-    scenery(px, pz, 120, game.houses, game.crates);
-    ring(game.radius, 72);
+    scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
     for (const auto& l : game.loot) item(l);
-    if (!scoped) soldier(px, pz, game.me.angle, game.skin, game.weapon, game.me.vx, game.me.vz, 0xFFD23F);
+    if (!scoped) soldier(px, pz, game.me.angle, game.skin, game.weapon, game.me.vx, game.me.vz, 0xFFD23F, game.me.stance, game.me.flash > 0);
     for (const auto& b : game.bots)
-        soldier(b.x, b.z, b.angle, b.skin, PISTOL, b.moving ? b.vx : 0, b.moving ? b.vz : 0, 0xE63946);
-    for (const auto& k : game.shots) box(k.x, 1.15f, k.z, 0.14f, 0.14f, 0.14f, k.mine ? 0xFFF176 : 0xFF5252);
+        soldier(b.x, b.z, b.angle, b.skin, PISTOL, b.moving ? b.vx : 0, b.moving ? b.vz : 0, 0xE63946, 0, b.flash > 0);
+    for (const auto& k : game.shots) bullet(k.x, k.z, std::atan2(k.vx, k.vz), k.mine);
+    if (!game.hits.empty()) {
+        std::lock_guard<std::mutex> lock(shared);
+        for (const auto& h : game.hits) {
+            sparks.push_back({h.x, h.z, seconds()});
+            newHits.insert(newHits.end(), {h.x, h.z, h.damage, h.kill ? 1.0f : 0.0f});
+        }
+        game.hits.clear();
+    }
+    drawSparks();
+    zoneWall(game.radius, px, pz);
 }
 
 // menu ke peeche: chuna hua character saamne khada (screen ke daayein taraf)
 void drawShowcase() {
     viewProjection = multiply(perspective(40, 0.3f, 220), lookAt(-1.7f, 1.9f, 5.6f, -1.7f, 1.15f, 0));
-    scenery(0, 0, 120, game.houses, game.crates);
+    scenery(0, 0, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
     soldier(0, 0, -0.95f + std::sin(seconds() * 0.6f) * 0.15f, game.skin, RIFLE, 0, 0, 0xFFD23F);
 }
 
@@ -300,6 +418,8 @@ void draw() {
     if (online) drawOnline();
     else if (game.state == START) drawShowcase();
     else drawPractice();
+    std::lock_guard<std::mutex> lock(shared);
+    screenMatrix = viewProjection;
 }
 
 }  // namespace
@@ -312,7 +432,10 @@ JNI(void, newGame)(JNIEnv*, jobject) {
     game.state = START;
     game.hpShown = 100; game.radiusShown = 55; game.botsShown = 0;
     online = false; scoped = false;
-    netHp = 100; netAlive = 0; netRadius = 150; netWeapon = 0; netAmmo = 24; netOwned = 1;
+    netHp = 100; netAlive = 0; netRadius = 150; netWeapon = 0; netAmmo = 24; netOwned = 1; netMeds = 1; netHeal = 0;
+    game.stance = 0; game.useMed = false;
+    std::lock_guard<std::mutex> lock(shared);
+    newHits.clear();
 }
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) { setupGl(); }
@@ -344,13 +467,16 @@ JNI(jint, radius)(JNIEnv*, jobject) { return game.radiusShown; }
 JNI(jint, botCount)(JNIEnv*, jobject) { return game.botsShown; }
 
 // server se map aaya: crates = (x, z, size)..., houses = (x, z)...
-JNI(void, joinWorld)(JNIEnv* env, jobject, jfloatArray crates, jfloatArray houses, jfloat radius) {
+JNI(void, joinWorld)(JNIEnv* env, jobject, jfloatArray crates, jfloatArray houses, jfloatArray props, jfloatArray areas, jfloat radius) {
     auto read = [env](jfloatArray data) {
         std::vector<float> v(env->GetArrayLength(data));
         env->GetFloatArrayRegion(data, 0, static_cast<jsize>(v.size()), v.data());
         return v;
     };
-    const auto c = read(crates), h = read(houses);
+    const auto c = read(crates), h = read(houses), p = read(props), ar = read(areas);
+    netProps.clear(); netAreas.clear(); sparks.clear();
+    for (size_t i = 0; i + 3 < p.size(); i += 4) netProps.push_back({static_cast<int>(p[i]) % PROP_TYPES, p[i + 1], p[i + 2], p[i + 3]});
+    for (size_t i = 0; i + 2 < ar.size(); i += 3) netAreas.push_back({static_cast<int>(ar[i]), ar[i + 1], ar[i + 2]});
     netCrates.clear(); netHouses.clear();
     for (size_t i = 0; i + 2 < c.size(); i += 3) netCrates.push_back({c[i], c[i + 1], c[i + 2], c[i + 2]});
     for (size_t i = 0; i + 1 < h.size(); i += 2) netHouses.push_back({h[i], h[i + 1]});
@@ -386,6 +512,7 @@ JNI(void, snapshot)(JNIEnv* env, jobject, jbyteArray data) {
     snapAt = std::chrono::steady_clock::now();
     netHp = snap.hp; netAlive = snap.alive; netRadius = static_cast<int>(snap.radius);
     netWeapon = snap.weapon; netAmmo = snap.ammo; netOwned = snap.owned;
+    netMeds = snap.meds; netHeal = snap.heal; netX = snap.myX; netZ = snap.myZ;
 }
 
 JNI(jint, netHp)(JNIEnv*, jobject) { return netHp; }
@@ -394,3 +521,38 @@ JNI(jint, netRadius)(JNIEnv*, jobject) { return netRadius; }
 JNI(jint, weapon)(JNIEnv*, jobject) { return online ? netWeapon.load() : game.weaponShown.load(); }
 JNI(jint, ammo)(JNIEnv*, jobject) { return online ? netAmmo.load() : game.ammoShown.load(); }
 JNI(jint, owned)(JNIEnv*, jobject) { return online ? netOwned.load() : game.ownedShown.load(); }
+JNI(void, setStance)(JNIEnv*, jobject, jint stance) { game.stance = stance; }
+JNI(void, useMed)(JNIEnv*, jobject) { game.useMed = true; }
+JNI(jint, meds)(JNIEnv*, jobject) { return online ? netMeds.load() : game.medsShown.load(); }
+JNI(jint, heal)(JNIEnv*, jobject) { return online ? netHeal.load() : game.healShown.load(); }
+JNI(jfloat, myX)(JNIEnv*, jobject) { return online ? netX.load() : game.myX.load(); }
+JNI(jfloat, myZ)(JNIEnv*, jobject) { return online ? netZ.load() : game.myZ.load(); }
+
+// online me server batata hai ki goli kahan lagi
+JNI(void, addSpark)(JNIEnv*, jobject, jfloat x, jfloat z) { sparks.push_back({x, z, seconds()}); }
+
+// practice ke naye hit: x, z, damage, kill
+JNI(jfloatArray, takeHits)(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(shared);
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(newHits.size()));
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(newHits.size()), newHits.data());
+    newHits.clear();
+    return out;
+}
+
+// duniya ka point screen par kahan hai (0..1); peeche ho to -1
+JNI(jfloatArray, project)(JNIEnv* env, jobject, jfloat x, jfloat y, jfloat z) {
+    float out[2] = {-1, -1};
+    {
+        std::lock_guard<std::mutex> lock(shared);
+        const float* m = screenMatrix.m;
+        const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        if (w > 0.1f) {
+            out[0] = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w * 0.5f + 0.5f;
+            out[1] = 0.5f - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w * 0.5f;
+        }
+    }
+    jfloatArray result = env->NewFloatArray(2);
+    env->SetFloatArrayRegion(result, 0, 2, out);
+    return result;
+}

@@ -7,8 +7,10 @@
 #include <vector>
 #include "world.h"
 
-struct Soldier { float x, z, hp, angle = 0, cool = 1; bool moving = false; float vx = 0, vz = 0; int skin = 0; };
+struct Soldier { float x, z, hp, angle = 0, cool = 1; bool moving = false; float vx = 0, vz = 0; int skin = 0, stance = 0; float flash = 0; };
 struct Shot { float x, z, vx, vz; bool mine; float damage, life; };
+struct Hit { float x, z, damage; bool kill; };
+const float PRACTICE_MAP = 90, SPEED[3] = {1, 0.55f, 0.25f}, BODY[3] = {0.7f, 0.55f, 0.4f};
 
 enum State { START = 0, PLAYING = 1, WON = 2, LOST = 3 };
 
@@ -16,7 +18,10 @@ struct Game {
     // UI thread likhta hai, GL thread padhta hai
     std::atomic<float> moveX{0}, moveZ{0}, aim{0};
     std::atomic<bool> firing{false}, restart{false}, switchGun{false};
-    std::atomic<int> skin{0};
+    std::atomic<int> skin{0}, stance{0};
+    std::atomic<bool> useMed{false};
+    std::atomic<int> medsShown{1}, healShown{0};
+    std::atomic<float> myX{0}, myZ{0};
     std::atomic<int> ownedShown{1};
     // GL thread likhta hai, HUD padhta hai
     std::atomic<int> state{START}, hpShown{100}, radiusShown{55}, botsShown{0}, weaponShown{0}, ammoShown{24};
@@ -25,10 +30,14 @@ struct Game {
     int weapon = PISTOL, ammo = 24, owned = 1;  // owned: bit 0 pistol, 1 rifle, 2 shotgun
     std::vector<Soldier> bots;
     std::vector<Shot> shots;
-    std::vector<Spot> houses{{-22, -20}, {24, -18}, {-24, 22}, {22, 24}, {0, -36}};
+    std::vector<Spot> houses{{-22, -20}, {24, -18}, {-24, 22}, {22, 24}, {0, -36}, {60, -14}, {-62, 16}, {0, -68}, {-18, 62}};
     std::vector<Rect> crates, solids;
     std::vector<Loot> loot;
-    float radius = 55;
+    float radius = 85, healing = 0;
+    int meds = 1;
+    std::vector<Prop> props;
+    std::vector<Area> areas{{BAZAAR, 0, 0}, {FOREST, 0, 60}, {ROCKS, -60, 0}, {DEPOT, 60, 0}, {LAKE, 45, 48}, {CAMP, -45, -48}};
+    std::vector<Hit> hits;  // GL thread banata aur padhta hai
     std::minstd_rand rng{std::random_device{}()};
 
     Game() {
@@ -41,7 +50,32 @@ struct Game {
             if (!clash) crates.push_back({x, z, s, s});
         }
         solids.insert(solids.end(), crates.begin(), crates.end());
+        scatter();
         fillLoot();
+    }
+
+    // ped-paudhe aur patthar; har ilaake ka apna roop
+    void scatter() {
+        std::minstd_rand fixed(7);
+        std::uniform_real_distribution<float> u(0, 1);
+        auto place = [&](int type, float x, float z, float s) {
+            if (std::hypot(x, z) > PRACTICE_MAP - 2 || std::hypot(x, z) < 6 || inWall(x, z, 1.8f)) return;
+            props.push_back({type, x, z, s});
+            addProp(solids, props.back());
+        };
+        auto cluster = [&](const Area& a, int count, float spread, std::initializer_list<int> types) {
+            for (int i = 0; i < count; i++) {
+                const float r = std::sqrt(u(fixed)) * spread, t = u(fixed) * 6.283f;
+                place(types.begin()[i % types.size()], a.x + std::cos(t) * r, a.z + std::sin(t) * r, 0.8f + u(fixed) * 0.5f);
+            }
+        };
+        cluster(areas[1], 70, 24, {TREE_A, TREE_B, PINE, BUSH});
+        cluster(areas[2], 30, 20, {ROCK_BIG, ROCK_TALL, ROCK_BIG});
+        cluster(areas[3], 12, 16, {LOG, BUSH});
+        cluster(areas[5], 6, 14, {TENT, CAMPFIRE, LOG});
+        cluster(areas[4], 6, 16, {TENT, TREE_A, CAMPFIRE});
+        cluster({0, 0, 0}, 110, PRACTICE_MAP, {TREE_A, PINE, BUSH, ROCK_BIG, TREE_B});
+        cluster({0, 0, 0}, 420, PRACTICE_MAP, {GRASS, GRASS, FLOWER, GRASS, BUSH});
     }
 
     void fillLoot() {
@@ -70,7 +104,7 @@ struct Game {
         shots.clear();
         bots.clear();
         fillLoot();
-        radius = 55;
+        radius = 85; meds = 1; healing = 0; stance = 0; hits.clear();
         for (int i = 0; i < 9; i++) {
             float a = i / 9.0f * 6.283f;
             while (inWall(std::cos(a) * 30, std::sin(a) * 30, 0.5f)) a += 0.05f;
@@ -81,8 +115,8 @@ struct Game {
 
     void move(Soldier& u, float dx, float dz) {
         float x = u.x, z = u.z;
-        if (std::hypot(u.x + dx, u.z) < 59 && !inWall(u.x + dx, u.z, 0.4f)) u.x += dx;
-        if (std::hypot(u.x, u.z + dz) < 59 && !inWall(u.x, u.z + dz, 0.4f)) u.z += dz;
+        if (std::hypot(u.x + dx, u.z) < PRACTICE_MAP && !inWall(u.x + dx, u.z, 0.4f)) u.x += dx;
+        if (std::hypot(u.x, u.z + dz) < PRACTICE_MAP && !inWall(u.x, u.z + dz, 0.4f)) u.z += dz;
         u.moving = u.x != x || u.z != z;
         u.vx = u.x - x; u.vz = u.z - z;
     }
@@ -98,8 +132,8 @@ struct Game {
     // loot uthao; true = zameen se hata do
     bool take(const Loot& l) {
         if (l.type == HEALTH) {
-            if (me.hp >= 100) return false;
-            me.hp = std::min(100.0f, me.hp + 50);
+            if (meds >= 3) return false;
+            meds++;
         } else if (l.type == AMMO) {
             if (ammo >= 90) return false;
             ammo = std::min(90, ammo + 20);
@@ -120,6 +154,9 @@ struct Game {
         weaponShown = weapon;
         ammoShown = ammo;
         ownedShown = owned;
+        medsShown = meds;
+        healShown = healing > 0 ? static_cast<int>((1 - healing / 3) * 100) + 1 : 0;
+        myX = me.x; myZ = me.z;
     }
 
     void update(float dt) {
@@ -129,10 +166,17 @@ struct Game {
         float mx = moveX, mz = moveZ, len = std::hypot(mx, mz);
         me.moving = false;
         if (len > 0.1f) {
-            float k = 8 * dt / std::max(1.0f, len);
+            float k = 8 * dt / std::max(1.0f, len) * (healing > 0 ? 0.4f : SPEED[me.stance]);
             move(me, mx * k, mz * k);
         }
         me.angle = aim;
+        me.stance = std::max(0, std::min(2, stance.load()));
+        me.flash = std::max(0.0f, me.flash - dt);
+        if (useMed.exchange(false) && healing <= 0 && meds > 0 && me.hp < 100) healing = 3;
+        if (healing > 0) {
+            healing -= dt;
+            if (healing <= 0) { me.hp = std::min(100.0f, me.hp + 60); meds--; healing = 0; }
+        }
         if (switchGun.exchange(false))
             for (int k = 1; k <= 3; k++)
                 if (owned & (1 << ((weapon + k) % 3))) { weapon = (weapon + k) % 3; break; }
@@ -141,7 +185,8 @@ struct Game {
         }), loot.end());
 
         me.cool -= dt;
-        if (firing && me.cool <= 0 && ammo > 0) {
+        if (firing && healing <= 0 && me.cool <= 0 && ammo > 0) {
+            me.flash = 0.08f;
             const Weapon& w = WEAPONS[weapon];
             // halki aim madad: sirf crosshair ke paas wale dushman par
             float shotAngle = me.angle, best = 28;
@@ -154,7 +199,7 @@ struct Game {
             me.cool = w.cool;
             ammo--;
         }
-        radius = std::max(8.0f, radius - dt * 0.7f);
+        radius = std::max(10.0f, radius - dt * 0.6f);
         if (std::hypot(me.x, me.z) > radius) me.hp -= 7 * dt;
 
         for (auto& b : bots) {
@@ -164,7 +209,9 @@ struct Game {
             b.moving = false;
             if (d > 11 || outside) move(b, std::sin(b.angle) * 3.4f * dt, std::cos(b.angle) * 3.4f * dt);
             b.cool -= dt;
+            b.flash = std::max(0.0f, b.flash - dt);
             if (d < 20 && b.cool <= 0) {
+                b.flash = 0.1f;
                 shoot(b, b.angle + (random01() - 0.5f) * 0.18f, false, WEAPONS[PISTOL], 8);
                 b.cool = 1.3f + random01();
             }
@@ -179,8 +226,13 @@ struct Game {
                 if (inWall(s.x, s.z, 0)) { s.life = 0; break; }
                 if (s.mine) {
                     for (auto& b : bots)
-                        if (std::hypot(s.x - b.x, s.z - b.z) < 0.8f) { b.hp -= s.damage; s.life = 0; break; }
-                } else if (std::hypot(s.x - me.x, s.z - me.z) < 0.7f) { me.hp -= s.damage; s.life = 0; }
+                        if (std::hypot(s.x - b.x, s.z - b.z) < 0.8f) {
+                            const bool kill = b.hp > 0 && b.hp <= s.damage;
+                            b.hp -= s.damage; s.life = 0;
+                            hits.push_back({b.x, b.z, s.damage, kill});
+                            break;
+                        }
+                } else if (std::hypot(s.x - me.x, s.z - me.z) < BODY[me.stance]) { me.hp -= s.damage; s.life = 0; }
             }
         }
         shots.erase(std::remove_if(shots.begin(), shots.end(), [](const Shot& s) { return s.life <= 0; }), shots.end());
