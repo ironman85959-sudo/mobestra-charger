@@ -318,24 +318,37 @@ void main(){
     if (d < 70.0) {  // SSAO: paas ki cheezein kone me roshni rokti hain
       float occ = 0.0, turn = rand(uv * 917.0) * 6.283;
       float reach = clamp(38.0 / d, 3.0, 36.0);
-      for (int i = 0; i < 4; i++) {
-        float a = turn + float(i) * 1.571, r = reach * (0.3 + 0.7 * fract(float(i) * 0.618));
+      int taps = quality > 1.5 ? 8 : 4;
+      for (int i = 0; i < taps; i++) {
+        float a = turn + float(i) * (quality > 1.5 ? 0.785 : 1.571), r = reach * (0.3 + 0.7 * fract(float(i) * 0.618));
         vec2 o = vec2(cos(a), sin(a)) * r * texel;
         float a1 = d - depth(uv + o), a2 = d - depth(uv - o);
         // dono taraf ka ausat: dhalaan par jhootha andhera nahi
         float mid = (a1 + a2) * 0.5;
         occ += smoothstep(0.02, 0.35, mid) * (1.0 - smoothstep(0.8, 2.0, mid));
       }
-      col *= 1.0 - occ / 4.0 * 0.62 * (1.0 - smoothstep(40.0, 70.0, d));
+      col *= 1.0 - occ / float(taps) * 0.62 * (1.0 - smoothstep(40.0, 70.0, d));
     }
     if (sunSeen > 0.0) {  // volumetric: sooraj se kirnein
-      vec2 step_ = (sunAt - uv) / 12.0, q = uv + step_ * rand(uv * 311.0 + time);
+      int rays = quality > 1.5 ? 24 : 12;
+      vec2 step_ = (sunAt - uv) / float(rays), q = uv + step_ * rand(uv * 311.0 + time);
       float light = 0.0, fade = 1.0;
-      for (int i = 0; i < 12; i++) {
+      for (int i = 0; i < rays; i++) {
         if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) light += step(0.99999, texture(depthT, q).r) * fade;
-        q += step_; fade *= 0.9;
+        q += step_; fade *= quality > 1.5 ? 0.95 : 0.9;
       }
-      col += vec3(1.0, 0.82, 0.55) * light / 12.0 * 0.55 * sunSeen * (1.0 - smoothstep(0.1, 1.1, distance(uv, sunAt))) * smoothstep(8.0, 45.0, d);  // paas ki cheezon (character) par dhundh nahi
+      col += vec3(1.0, 0.82, 0.55) * light / float(rays) * 0.55 * sunSeen * (1.0 - smoothstep(0.1, 1.1, distance(uv, sunAt))) * smoothstep(8.0, 45.0, d);  // paas ki cheezon (character) par dhundh nahi
+    }
+    if (quality > 1.5 && d < 45.0) {  // MAX: aas-paas ki sateh se uchhali hui roshni (path tracing ka halka roop)
+      vec3 bounce = vec3(0.0); float total = 0.001, turn = rand(uv * 613.0) * 6.283;
+      float reach = clamp(260.0 / d, 8.0, 90.0);
+      for (int i = 0; i < 10; i++) {
+        float a = turn + float(i) * 2.4, r = reach * sqrt((float(i) + 0.5) / 10.0);
+        vec2 q = uv + vec2(cos(a), sin(a)) * r * texel;
+        float w = 1.0 - smoothstep(0.5, 3.0, abs(depth(q) - d));
+        bounce += texture(colorT, q).rgb * w; total += w;
+      }
+      col += bounce / total * (col + 0.08) * 0.22 * (1.0 - smoothstep(30.0, 45.0, d));
     }
     vec3 blur = (texture(colorT, uv + texel * vec2(3, 2)).rgb + texture(colorT, uv + texel * vec2(-3, 2)).rgb
                + texture(colorT, uv + texel * vec2(3, -2)).rgb + texture(colorT, uv + texel * vec2(-3, -2)).rgb) * 0.25;

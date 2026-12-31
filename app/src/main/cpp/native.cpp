@@ -165,7 +165,8 @@ GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, time
 GLuint postProgram = 0, dotProgram = 0;
 gfx::Target shadowMap, mirror, scene;
 int screenW = 2, screenH = 2;
-std::atomic<int> quality{0};  // 1 = ultra, 0 = smooth
+std::atomic<int> quality{0};  // 0 smooth, 1 medium, 2 high, 3 ultra, 4 max
+int level = 0;                 // is frame ka graphics level
 bool lite = true;             // is frame me SMOOTH (draw() tay karta hai)
 GLuint fullProgram = 0, liteProgram = 0, cubeBuffer = 0;
 std::vector<std::array<float, 4>> bounds;
@@ -823,7 +824,7 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
     if (pass == 0) river();
     glUniform1f(detailLoc, 0.3f);
     for (const auto& h : houses)
-        if (std::fabs(h.x - px) < (pass == 1 ? 35 : lite ? 60 : 80) && std::fabs(h.z - pz) < (pass == 1 ? 35 : lite ? 60 : 80)) house(h, true);
+        if (std::fabs(h.x - px) < (pass == 1 ? 35 : level == 0 ? 60 : 80) && std::fabs(h.z - pz) < (pass == 1 ? 35 : level == 0 ? 60 : 80)) house(h, true);
     for (const auto& c : crates)
         if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) surface(3, true), model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, c.h / 0.51f, c.d / 0.46f, 0xF0C890);
     surface(-1);
@@ -832,7 +833,7 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
     for (const auto& p : props) {
         if (pass && (p.type == GRASS || p.type == FLOWER)) continue;
         // chhoti ghaas sirf paas me; SMOOTH me door ki cheezein dhundh me
-        const float reach = p.type == GRASS || p.type == FLOWER ? (lite ? 18 : 30) : pass == 1 ? 32 : p.type <= PINE ? (lite ? 65 : 90) : (lite ? 45 : 75);
+        const float reach = p.type == GRASS || p.type == FLOWER ? (level == 0 ? 18 : level >= 4 ? 40 : 30) : pass == 1 ? 32 : p.type <= PINE ? (level == 0 ? 65 : 90) : (level == 0 ? 45 : 75);
         if (std::fabs(p.x - px) < reach && std::fabs(p.z - pz) < reach) prop(p);
     }
 }
@@ -840,7 +841,7 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
 // khiladi ke paas khuli zameen par ghaas (jagah tay hai, isliye hilti nahi)
 void meadow(float px, float pz, float size, const std::vector<Spot>& houses) {
     if (pass == 1) return;
-    const float step = 3.2f, reach = lite ? 17 : 22;
+    const float step = 3.2f, reach = level == 0 ? 17 : level >= 4 ? 30 : 22;
     for (float gx = std::floor((px - reach) / step); gx * step <= px + reach; gx++)
         for (float gz = std::floor((pz - reach) / step); gz * step <= pz + reach; gz++) {
             const float n = std::sin(gx * 127.1f + gz * 311.7f) * 43758.5453f, j = n - std::floor(n);
@@ -1073,7 +1074,8 @@ void draw() {
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screenFbo);
     // mausam: har 4 minute me ek baar baarish; ghadi se, taaki sab players ko ek jaisa dikhe
     const float cycle = clockNow >= 0 ? clockNow : std::fmod(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), 240.0);
-    const bool ultra = quality.load() == 1;
+    level = quality.load();
+    const bool ultra = level >= 2;  // shadow wala poora shader
     lite = !ultra;
     static auto before = std::chrono::steady_clock::now(), changedAt = before;
     static float average = 0.03f, sharp = 1;
@@ -1089,7 +1091,7 @@ void draw() {
     wetness = ultra ? std::max(raining, cycle >= 230 ? 1 - (cycle - 230) / 10 : 0.0f) : 0.0f;
     if (program != (ultra ? fullProgram : liteProgram)) useShader(ultra ? fullProgram : liteProgram);
     if (!ultra) {  // ek hi pass, kam resolution, seedha screen par
-        const float scale = std::min(1.0f, 540.0f * sharp / screenH);
+        const float scale = std::min(1.0f, (level == 0 ? 540.0f : 720.0f) * sharp / screenH);
         const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
         gfx::resize(scene, w, h, true);
         glUseProgram(program);
@@ -1113,11 +1115,11 @@ void draw() {
         screenMatrix = viewProjection;
         return;
     }
-    const float scale = std::min(1.0f, 720.0f * sharp / screenH);
+    const float scale = std::min(1.0f, (level == 2 ? 640.0f : level == 3 ? 720.0f : 900.0f) * sharp / screenH);
     const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
     gfx::resize(scene, w, h, true);
-    gfx::resize(mirror, w / 3, h / 3, true);
-    gfx::resize(shadowMap, 1024, 1024, false, true);
+    gfx::resize(mirror, level >= 4 ? w / 2 : w / 3, level >= 4 ? h / 2 : h / 3, true);
+    gfx::resize(shadowMap, level >= 4 ? 2048 : 1024, level >= 4 ? 2048 : 1024, false, true);
     glUseProgram(program);
     glUniform1f(timeLoc, seconds());
     glUniform1f(rainLoc, raining);
@@ -1145,7 +1147,7 @@ void draw() {
     static float focusX = 0, focusZ = 0;
     static Mat light;
     static unsigned frame = 0;
-    const bool redraw = frame++ % 2 == 0;  // parchhai har doosre frame
+    const bool redraw = frame++ % 2 == 0 || level >= 4;  // parchhai har doosre frame (max me har frame)
     if (redraw) light = orthoLight(focusX, focusZ);
     glUseProgram(program);
     glUniformMatrix4fv(lightLoc, 1, GL_FALSE, light.m);
@@ -1157,7 +1159,7 @@ void draw() {
         run(1, shadowMap, -100);
         lightOverride = nullptr;
     }
-    const bool nearRiver = ultra && std::fabs(eye[2] - RIVER_Z) < 70 && std::fabs(eye[0]) < 110;
+    const bool nearRiver = level >= 3 && std::fabs(eye[2] - RIVER_Z) < 70 && std::fabs(eye[0]) < 110;
     glUseProgram(program);
     glUniform1f(shadowOnLoc, ultra ? 1 : 0);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, shadowMap.depth); glActiveTexture(GL_TEXTURE0);
@@ -1193,7 +1195,7 @@ void draw() {
     glUniform1f(at("sunSeen"), seen);
     glUniform1f(at("time"), std::fmod(seconds(), 100.0f));
     glUniform1f(at("rain"), raining);
-    glUniform1f(at("quality"), ultra ? 1 : 0);
+    glUniform1f(at("quality"), level >= 4 ? 2 : level == 3 ? 1 : 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, scene.depth);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, scene.color);
     glDisable(GL_DEPTH_TEST);

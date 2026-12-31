@@ -106,6 +106,12 @@ val HERO_NAMES = arrayOf("SIPAHI", "COMMANDO", "SHIKARI", "RIDER", "PILOT")
 /** Render par chalne wala server (server/ folder). */
 const val SERVER_URL = "wss://mobestra-charger-server.onrender.com"
 
+val GRAPHICS = arrayOf("SMOOTH", "MEDIUM", "HIGH", "ULTRA", "MAX (bahut bhaari)")
+
+/** purani setting: quality2 = 1 matlab ULTRA tha */
+fun graphicsLevel(prefs: android.content.SharedPreferences) =
+    prefs.getInt("gfx", if (prefs.getInt("quality2", 0) == 1) 3 else 0).coerceIn(0, GRAPHICS.size - 1)
+
 enum class Mode { MENU, OFFLINE, CONNECTING, LOBBY, ONLINE, ENDED, SETTINGS, HUD_EDIT }
 
 class NativeRenderer(private val hud: View) : GLSurfaceView.Renderer {
@@ -515,7 +521,7 @@ class MainActivity : Activity() {
         hud = Hud(this, net)
         net.skin = getPreferences(Context.MODE_PRIVATE).getInt("skin", 0).coerceIn(0, HERO_NAMES.size - 1)
         Native.setSkin(net.skin)
-        Native.setQuality(getPreferences(Context.MODE_PRIVATE).getInt("quality2", 0))
+        Native.setQuality(graphicsLevel(getPreferences(Context.MODE_PRIVATE)))
         surface.setEGLContextClientVersion(3)
         surface.preserveEGLContextOnPause = true
         surface.setRenderer(NativeRenderer(hud))
@@ -606,10 +612,11 @@ class MainActivity : Activity() {
                 card.row(button("ROOM CODE SE JUDO", "#1C3358", "#122039") { askCode() })
                 card.row(button("PRACTICE (offline)", "#222C40", "#141B2A") { net.damages.clear(); net.kills = 0; Native.restart(); net.show(Mode.OFFLINE) })
                 val prefs = getPreferences(Context.MODE_PRIVATE)
-                val ultra = prefs.getInt("quality2", 0) == 1
-                card.row(button(if (ultra) "GRAPHICS: ULTRA (bhaari)" else "GRAPHICS: SMOOTH", "#222C40", "#141B2A") {
-                    prefs.edit().putInt("quality2", if (ultra) 0 else 1).apply()
-                    Native.setQuality(if (ultra) 0 else 1)
+                val level = graphicsLevel(prefs)
+                card.row(button("GRAPHICS: " + GRAPHICS[level], "#222C40", "#141B2A") {
+                    val next = (level + 1) % GRAPHICS.size
+                    prefs.edit().putInt("gfx", next).apply()
+                    Native.setQuality(next)
                     render()
                 }, 250, 38)
                 card.row(button("SETTINGS (HUD, sensitivity)", "#222C40", "#141B2A") { net.show(Mode.SETTINGS) }, 250, 38)
