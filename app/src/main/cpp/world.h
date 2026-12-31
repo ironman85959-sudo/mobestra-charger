@@ -168,6 +168,8 @@ inline void addHouse(std::vector<Rect>& solids, const Spot& h) {
         else part(0, 3);
     }
     for (const auto& f : HOUSE_ITEMS) solids.push_back({h.x + f.x, h.z + f.z, f.w, f.d, f.h});
+    solids.push_back({h.x + 5.6f, h.z - 5.53f, 3.0f, 0.6f, 0.9f});  // rasoi ki slab
+    solids.push_back({h.x + 8.4f, h.z - 5.45f, 0.75f, 0.7f, 1.9f});  // fridge
 }
 
 // ---------- goli ----------

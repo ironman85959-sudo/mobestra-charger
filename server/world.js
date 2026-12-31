@@ -85,6 +85,7 @@ for (const [x, z, turned, kind] of HOUSE_WALLS)
   for (const [along, len] of kind === 1 ? [[-1.3, 0.4], [1.3, 0.4]] : [[0, 3]])
     HOUSE_SOLIDS.push(turned ? [x + along, z, len, 0.3, WALL_H] : [x, z + along, 0.3, len, WALL_H]);
 for (const [, x, z, , wide, deep, tall] of HOUSE_ITEMS) HOUSE_SOLIDS.push([x, z, wide, deep, tall]);
+HOUSE_SOLIDS.push([5.6, -5.53, 3.0, 0.6, 0.9], [8.4, -5.45, 0.75, 0.7, 1.9]);  // rasoi ki slab, fridge
 
 // goli: kandhe ke upar "pivot" se nikli lakeer (world.h ka aimRay / hitBody / clearPath)
 const PIVOT_H = [1.95, 1.4, 0.7], SIDE = 0.9;

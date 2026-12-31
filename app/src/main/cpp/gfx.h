@@ -63,7 +63,7 @@ void main(){
 const char* const WORLD_FS = R"(#version 300 es
 precision highp float; precision highp sampler2DShadow;
 uniform vec4 c; uniform sampler2D noiseT, photoT, atlasT, envT, reflT, charT, fabricT, cityT; uniform float usePal, camo; uniform sampler2DShadow shadowT;
-uniform float k, h, u, time, wet, clipY, shadowOn, reflOn, rain; uniform int mat;
+uniform float lamp; uniform float k, h, u, time, wet, clipY, shadowOn, reflOn, rain; uniform int mat;
 uniform vec3 eye, sunDir; uniform mat4 lightVP; uniform vec2 screen;
 in vec3 v, P, N; in vec2 at; in float depthW; flat in int reg;
 out vec4 frag;
@@ -120,8 +120,8 @@ void main() {
   float gloss = 0.04, mirror = 0.0, height = 0.0, strength = 0.0, rough = 3.0, glow = 0.0;
   if (h > 0.5) {
     vec3 t = texture(photoT, uv).rgb;
-    albedo = t * clamp(dot(v, vec3(0.45)), 0.35, 1.2) * 1.05;
-    height = dot(t, vec3(0.33)); strength = 0.05;
+    albedo = h > 1.5 ? t * c.rgb : t * clamp(dot(v, vec3(0.45)), 0.35, 1.2) * 1.05;
+    height = dot(t, vec3(0.33)); strength = h > 1.5 ? 0.008 : 0.05;
   }
   if (mat == 1) {  // imarat: khidkiyan, manzil, chhat
     if (n.y > 0.5) { albedo = v * (0.35 + 0.5 * noise(P.xz * 0.3)); height = noise(P.xz * 0.6); strength = 0.03; }
@@ -201,7 +201,7 @@ void main() {
   if (strength > 0.0 && mirror < 0.2) n = bump(n, height, strength * 14.0 / (1.0 + depthW * 0.05));
   float sun = max(dot(n, sunDir), 0.0) * (0.18 + 0.82 * shadow(normalize(N))) * (1.0 - 0.8 * rain);
   vec3 ambient = mix(vec3(0.30, 0.27, 0.23), vec3(0.52, 0.60, 0.74), n.y * 0.5 + 0.5) * mix(1.0, 0.8, rain);
-  vec3 col = albedo * (ambient * (mat == 9 ? 1.3 : 1.0) + vec3(1.02, 0.90, 0.70) * sun);
+  vec3 col = albedo * (ambient * (mat == 9 ? 1.3 : 1.0) + lamp * vec3(1.0, 0.88, 0.68) + vec3(1.02, 0.90, 0.70) * sun);
   vec3 H = normalize(sunDir + V);
   col += vec3(1.0, 0.9, 0.75) * pow(max(dot(n, H), 0.0), mix(12.0, 160.0, gloss)) * gloss * sun;
   if (mirror > 0.001) col = mix(col, sky(reflect(-V, n), rough), mirror);
@@ -217,7 +217,7 @@ void main() {
 const char* const LITE_FS = R"(#version 300 es
 precision mediump float;
 uniform highp vec4 c; uniform highp float usePal; uniform sampler2D noiseT, photoT, atlasT, charT, fabricT, envT, cityT; uniform float camo, k, h, u;
-uniform highp float time; uniform int mat; uniform highp vec3 eye; uniform vec3 sunDir;
+uniform float lamp; uniform highp float time; uniform int mat; uniform highp vec3 eye; uniform vec3 sunDir;
 in vec3 v; in highp vec3 P; in vec3 N; in highp vec2 at; in highp float depthW; flat in int reg;
 out vec4 frag;
 // aasmaan ki tasveer hi environment map hai
@@ -245,7 +245,8 @@ void main(){
   float mirror = 0.0;
   highp vec2 uv = mix((P.xz + P.yy) * 0.22, vec2(P.x + P.z, -P.y) * 0.4, u);
   vec3 albedo = v * x.rgb;
-  if (h > 0.5) albedo = texture(photoT, uv).rgb * clamp(dot(v, vec3(0.45)), 0.35, 1.2) * 1.05;
+  if (h > 1.5) albedo = texture(photoT, uv).rgb * c.rgb;  // rangi hui deewar
+  else if (h > 0.5) albedo = texture(photoT, uv).rgb * clamp(dot(v, vec3(0.45)), 0.35, 1.2) * 1.05;
   else if (mat == 3) albedo = v * mix(vec3(0.7, 0.75, 0.55), vec3(1.25, 1.15, 0.75), texture(noiseT, P.xz * 0.05).r) * (0.55 + 0.9 * texture(noiseT, P.xz * 0.45).r);
   else if (mat == 8) {
     vec3 skinT = texture(charT, at).rgb;
@@ -273,7 +274,7 @@ void main(){
   }
   float sun = max(dot(n, sunDir), 0.0);
   vec3 ambient = mix(vec3(0.40, 0.36, 0.31), vec3(0.56, 0.64, 0.78), n.y * 0.5 + 0.5);
-  vec3 col = albedo * (ambient * (mat == 9 ? 1.25 : 1.0) + vec3(0.92, 0.82, 0.64) * sun);
+  vec3 col = albedo * (ambient * (mat == 9 ? 1.25 : 1.0) + lamp * vec3(1.0, 0.88, 0.68) + vec3(0.92, 0.82, 0.64) * sun);
   // halka ambient occlusion: deewar aur pair zameen ke paas gehre
   if (abs(n.y) < 0.5 && P.y > -0.05) col *= mix(0.68, 1.0, clamp(P.y * 0.8, 0.0, 1.0));
   if (mirror > 0.0) {
@@ -325,7 +326,7 @@ void main(){
         float a1 = d - depth(uv + o), a2 = d - depth(uv - o);
         // dono taraf ka ausat: dhalaan par jhootha andhera nahi
         float mid = (a1 + a2) * 0.5;
-        occ += smoothstep(0.02, 0.35, mid) * (1.0 - smoothstep(0.8, 2.0, mid));
+        occ += smoothstep(0.02, 0.35, mid) * (1.0 - smoothstep(0.3, 0.8, mid));
       }
       col *= 1.0 - occ / float(taps) * 0.62 * (1.0 - smoothstep(40.0, 70.0, d));
     }

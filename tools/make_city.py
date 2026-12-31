@@ -19,6 +19,12 @@ CUTS = {
     'POST': (B, 1010, 880, 1064, 990, 1.6, False), 'BARRIER': (B, 1106, 901, 1270, 985, 1.5, False),
     'BOARD': (B, 70, 455, 252, 500, 2.0, False), 'TANK': (B, 1448, 22, 1528, 100, 2.0, False),
     'PIPE': (B, 1403, 40, 1427, 420, 1.0, False),
+    # kamron ka saamaan
+    'TV': (A, 141, 436, 185, 463, 3.0, False), 'POSTER1': (A, 373, 412, 395, 448, 3.0, False),
+    'POSTER2': (A, 399, 412, 421, 448, 3.0, False), 'POSTER3': (A, 964, 411, 987, 443, 3.0, False),
+    'POSTER4': (A, 1119, 415, 1150, 448, 3.0, False), 'KITCHEN': (A, 576, 462, 676, 508, 3.0, False),
+    'CABINET': (A, 590, 405, 676, 438, 3.0, False), 'FRIDGE': (A, 680, 424, 704, 504, 2.5, False),
+    'WOOD': (A, 1094, 810, 1172, 924, 2.0, False), 'TILE': (A, 966, 810, 1036, 924, 2.0, False),
 }
 
 def nosky(im):

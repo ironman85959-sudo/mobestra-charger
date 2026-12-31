@@ -161,7 +161,7 @@ void buildNoise() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 }
 
-GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc;
+GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc; GLint lampLoc = 0;
 GLuint postProgram = 0, dotProgram = 0;
 gfx::Target shadowMap, mirror, scene;
 int screenW = 2, screenH = 2;
@@ -189,7 +189,7 @@ void useShader(GLuint next) {
     nrmLoc = glGetAttribLocation(program, "nrm"); uvLoc = glGetAttribLocation(program, "tc");
     matrixLoc = at("m"); colorLoc = at("c"); worldLoc = at("w"); detailLoc = at("k");
     palLoc = at("pal"); usePalLoc = at("usePal"); photoLoc = at("h"); wallLoc = at("u");
-    matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
+    lampLoc = at("lamp"); matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
     camoLoc = at("camo"); reflOnLoc = at("reflOn"); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
@@ -209,6 +209,7 @@ void appendMeshes(const std::vector<uint8_t>& v) {
 
 void splitLegs();
 std::vector<size_t> houseId;  // har imarat ka mesh
+size_t interiorId = 0;
 void buildHouses() {
     // CITY_BUILDINGS ke kram me: kis jagah kaisi basti
     using namespace gfx;
@@ -220,6 +221,9 @@ void buildHouses() {
         else { houseId.resize(i + 1); houseId[i] = meshData.size(); meshData.push_back(std::move(bytes)); }
         i++;
     }
+    auto inside = interior().bytes;
+    if (interiorId && interiorId < meshData.size()) meshData[interiorId] = std::move(inside);
+    else { interiorId = meshData.size(); meshData.push_back(std::move(inside)); }
 }
 void setupGl() {
     buildCube();
@@ -630,7 +634,9 @@ void zoneWall(float radius, float px, float pz) {
 
 void house(const Spot& h, bool roof) {
     // har ghar ka apna rang
-    const unsigned wallTint = std::fabs(h.x) > std::fabs(h.z) ? 0xE4D8C2 : 0xD2C4B8;
+    const unsigned wallTint = std::fabs(h.x) > std::fabs(h.z) ? 0xF2D29A : 0xE9B9A4;
+    // andar har kamre ka rang: baayan peechhe hara, baayan aage garm, daayan neela
+    auto paint = [](float x, float z) -> unsigned { return x <= -3 ? (z < 0 ? 0xB4DDB8 : 0xF2D9B0) : x >= 3 ? 0xCFE0F0 : 0xF4EBD8; };
     const float quarter = 1.5707963f;
     glUniform1f(detailLoc, 0.4f);
     for (int i = 0; i < 6; i++)
@@ -640,20 +646,37 @@ void house(const Spot& h, bool roof) {
             model(FLOOR, x, -0.09f, z, 0, 1, 1, 1, 0xD9B38C);
             if (roof) { surface(3); model(ROOF, x, WALL_H, z, 0, 0.84f, 1, 0.84f, 0x9A6458); }
         }
-    const int photo = std::fabs(h.x) > std::fabs(h.z) ? 0 : 1;
     for (const auto& p : HOUSE_WALLS) {
         const bool outer = std::fabs(p.x) == HOUSE_W || std::fabs(p.z) == HOUSE_D;
-        surface(outer ? photo : 1, true);
+        surface(1, true);
+        glUniform1f(photoLoc, 2);  // rang wala plaster
+        glUniform1f(lampLoc, outer ? 0.12f : 0.34f);
         const int piece = p.kind == DOOR ? DOORWAY : p.kind == WINDOWED ? WINDOW : WALL;
-        model(piece, h.x + p.x, 0, h.z + p.z, p.turned ? quarter : 0, 1, 1, 1, outer ? wallTint : 0xF0E6D2);
+        model(piece, h.x + p.x, 0, h.z + p.z, p.turned ? quarter : 0, 1, 1, 1, outer ? wallTint : paint(p.x, p.z));
     }
     surface(-1);
+    // photo wala saamaan
+    glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_2D, cityTex); glActiveTexture(GL_TEXTURE0);
+    glUniform1i(matLoc, gfx::CITY);
+    glUniform1f(detailLoc, 0);
+    glUniform1f(lampLoc, 0.34f);
+    model(interiorId, h.x, 0, h.z);
+    glUniform1i(matLoc, gfx::PLAIN);
+    if (roof) box(h.x, WALL_H - 0.04f, h.z, HOUSE_W * 2, 0.03f, HOUSE_D * 2, 0xE8E2D4);  // safed chhat
+    glUniform1i(matLoc, gfx::PLAIN);
+    // chhat ke pankhe
+    for (float fx : {-6.0f, 0.0f, 6.0f}) {
+        box(h.x + fx, WALL_H - 0.25f, h.z - 1.8f, 0.08f, 0.3f, 0.08f, 0x2A2A2E);
+        for (int blade = 0; blade < 2; blade++)
+            box(h.x + fx, WALL_H - 0.42f, h.z - 1.8f, 1.5f, 0.02f, 0.17f, 0x4A3628, seconds() * 7 + blade * quarter);
+    }
     // kaaleen aur batti
     box(h.x, 0.075f, h.z + 2.6f, 4.2f, 0.02f, 3.0f, 0x6E2F2A);
     box(h.x + 6, 0.075f, h.z + 0.5f, 4.0f, 0.02f, 3.4f, 0x2F4A5A);
     box(h.x, WALL_H - 0.2f, h.z, 0.35f, 0.14f, 0.35f, 0xFFE9A8);
     glUniform1f(detailLoc, 0.15f);
     for (const auto& f : HOUSE_ITEMS) model(f.model, h.x + f.x, 0, h.z + f.z, f.turn * quarter);
+    glUniform1f(lampLoc, 0);
 }
 
 void item(const Loot& l) {

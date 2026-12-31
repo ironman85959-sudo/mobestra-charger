@@ -141,4 +141,46 @@ inline Mesh house(float width, float depth, float height, int style, int seed) {
     return m;
 }
 
+// ghar ke andar: farsh, tasveerein, TV, rasoi. naap world.h ke HOUSE_WALLS ke hisaab se
+inline Mesh interior() {
+    Mesh m;
+    // farsh: har kamre ka apna
+    auto floor = [&](float x0, float x1, float z0, float z1, const Cut& t) {
+        const int nx = std::max(1, static_cast<int>((x1 - x0) / 1.5f)), nz = std::max(1, static_cast<int>((z1 - z0) / 1.5f));
+        for (int i = 0; i < nx; i++)
+            for (int j = 0; j < nz; j++) {
+                const float a0 = x0 + (x1 - x0) * i / nx, a1 = x0 + (x1 - x0) * (i + 1) / nx, b0 = z0 + (z1 - z0) * j / nz, b1 = z0 + (z1 - z0) * (j + 1) / nz;
+                const float a[3] = {a0, 0.066f, b1}, b[3] = {a1, 0.066f, b1}, c[3] = {a1, 0.066f, b0}, d[3] = {a0, 0.066f, b0};
+                photo(m, a, b, c, d, t, i % 2, 1 - i % 2, j % 2, 1 - j % 2);
+            }
+    };
+    floor(-9, -3, 0, 6, CUT_WOOD);     // sone ka kamra
+    floor(-9, -3, -6, 0, CUT_TILE);    // padhai ka kamra
+    floor(-3, 3, -6, 6, CUT_ROOF);     // baithak: chaukhana
+    floor(3, 9, -6, 6, CUT_TILE);      // rasoi aur khaane ki jagah
+    // x-deewar par tasveer: side = kamra kis taraf hai (+1 ya -1)
+    auto hang = [&](float wall, float side, float z, float y, float w, float h, const Cut& t) {
+        const float x = wall + side * 0.19f, back = wall + side * 0.17f;
+        const float z0 = z + side * w / 2, z1 = z - side * w / 2;
+        const float a[3] = {x, y - h / 2, z0}, b[3] = {x, y - h / 2, z1}, c[3] = {x, y + h / 2, z1}, d[3] = {x, y + h / 2, z0};
+        const float f = 0.05f * side;
+        const float e[3] = {back, y - h / 2 - 0.05f, z0 + f}, g[3] = {back, y - h / 2 - 0.05f, z1 - f},
+                    i[3] = {back, y + h / 2 + 0.05f, z1 - f}, j[3] = {back, y + h / 2 + 0.05f, z0 + f};
+        photo(m, e, g, i, j, CUT_WOOD, 0, 1, 0, 1, 0x40281A);  // chaukhat
+        photo(m, a, b, c, d, t);
+    };
+    hang(-9, 1, 3.9f, 2.2f, 0.75f, 1.15f, CUT_POSTER1);
+    hang(-9, 1, 5.1f, 2.2f, 0.75f, 1.15f, CUT_POSTER2);
+    hang(-9, 1, -4.5f, 2.2f, 0.9f, 1.0f, CUT_POSTER4);
+    hang(-3, 1, 4.5f, 1.55f, 1.9f, 1.15f, CUT_TV);
+    hang(3, -1, 4.5f, 2.35f, 0.8f, 1.05f, CUT_POSTER3);
+    hang(3, -1, -4.5f, 2.1f, 0.75f, 1.0f, CUT_POSTER1);
+    hang(9, -1, 4.5f, 2.2f, 0.8f, 1.05f, CUT_POSTER3);
+    // rasoi: z = -6 wali deewar se lagi slab, upar almari, fridge
+    crateBox(m, 5.6f, 0.066f, -5.53f, 3.0f, 0.86f, 0.6f, CUT_KITCHEN);
+    crateBox(m, 7.6f, 2.0f, -5.67f, 1.5f, 0.75f, 0.34f, CUT_CABINET);
+    crateBox(m, 8.4f, 0.066f, -5.45f, 0.75f, 1.9f, 0.7f, CUT_FRIDGE);
+    return m;
+}
+
 }  // namespace gfx
