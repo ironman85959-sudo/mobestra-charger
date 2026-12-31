@@ -84,14 +84,14 @@ object Native {
     external fun owned(): Int
     external fun setScope(on: Boolean)
     external fun setSkin(skin: Int)
+    external fun setQuality(level: Int)
     external fun switchGun()
 }
 
 class Place(val name: String, val x: Float, val z: Float)
 
 /** game.h ke areas se milta hai */
-val PRACTICE_PLACES = listOf(Place("Beech Bazaar", 0f, 0f), Place("Jungle Basti", 0f, 60f), Place("Patthar Tila", -60f, 0f),
-    Place("Lakdi Godown", 60f, 0f), Place("Neel Jheel", 45f, 48f), Place("Tambu Camp", -45f, -48f))
+val PRACTICE_PLACES = listOf(Place("Mobestra City", 0f, 0f), Place("Nadi Park", -18f, 43f), Place("Jungle", 0f, 72f))
 
 /** Screen par udta damage number. */
 class Damage(val x: Float, val z: Float, val amount: Int, val kill: Boolean, val head: Boolean, val born: Long = System.currentTimeMillis())
@@ -137,7 +137,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
     var players = 0
     var skin = 0
     var places: List<Place> = PRACTICE_PLACES
-    var mapSize = 90f
+    var mapSize = 105f
     var stance = 0
     var kills = 0
     var pitch = -0.04f
@@ -223,7 +223,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
                 show(Mode.LOBBY, if (code.isEmpty()) "$players player. ${m.optInt("seconds")}s me shuru" else "$players / 8 dost aa gaye")
             }
             "welcome" -> {
-                if (m.optInt("v") != 5) { end("Server purana hai, thodi der baad try karo"); return }
+                if (m.optInt("v") != 6) { end("Server purana hai, thodi der baad try karo"); return }
                 kills = 0
                 val crates = numbers(m.getJSONArray("walls"), 3)
                 val houses = numbers(m.getJSONArray("houses"), 2)
@@ -360,7 +360,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
         state.x = Native.myX()
         state.z = Native.myZ()
         state.outside = hypot(state.x, state.z) > state.zone
-        state.mapSize = if (offline) 90f else net.mapSize
+        state.mapSize = if (offline) 105f else net.mapSize
         state.places = if (offline) PRACTICE_PLACES else net.places
         state.stickX = if (stickId >= 0) stickX else -1f
         state.stickY = stickY
@@ -464,7 +464,8 @@ class MainActivity : Activity() {
         hud = Hud(this, net)
         net.skin = getPreferences(Context.MODE_PRIVATE).getInt("skin", 0).coerceIn(0, HERO_NAMES.size - 1)
         Native.setSkin(net.skin)
-        surface.setEGLContextClientVersion(2)
+        Native.setQuality(getPreferences(Context.MODE_PRIVATE).getInt("quality", 1))
+        surface.setEGLContextClientVersion(3)
         surface.preserveEGLContextOnPause = true
         surface.setRenderer(NativeRenderer(hud))
         panel = FrameLayout(this)
@@ -530,12 +531,19 @@ class MainActivity : Activity() {
         val card = column()
         when (net.mode) {
             Mode.MENU -> {
-                card.row(android.widget.ImageView(this).apply { setImageResource(R.drawable.logo) }, 250, 64)
+                card.row(android.widget.ImageView(this).apply { setImageResource(R.drawable.logo) }, 250, 44)
                 card.row(label("MOBESTRA CHARGER", 22f, Color.parseColor("#FFB020")), 250, 0)
                 card.row(button("▶  QUICK MATCH", "#E89A10", "#A85F00") { net.connect("quick") })
                 card.row(button("DOSTO KA ROOM BANAO", "#0F7F72", "#0A4A52") { net.connect("create") })
                 card.row(button("ROOM CODE SE JUDO", "#1C3358", "#122039") { askCode() })
                 card.row(button("PRACTICE (offline)", "#222C40", "#141B2A") { net.damages.clear(); net.kills = 0; Native.restart(); net.show(Mode.OFFLINE) })
+                val prefs = getPreferences(Context.MODE_PRIVATE)
+                val ultra = prefs.getInt("quality", 1) == 1
+                card.row(button(if (ultra) "GRAPHICS: ULTRA" else "GRAPHICS: SMOOTH", "#222C40", "#141B2A") {
+                    prefs.edit().putInt("quality", if (ultra) 0 else 1).apply()
+                    Native.setQuality(if (ultra) 0 else 1)
+                    render()
+                }, 250, 38)
                 place(card, Gravity.CENTER_VERTICAL or Gravity.START)
                 // neeche daayein: character chuno
                 val chooser = LinearLayout(this).apply { setGravity(Gravity.CENTER) }

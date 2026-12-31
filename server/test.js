@@ -26,7 +26,7 @@ for (const [hx, hz] of W.houses) {
 // app (world.h) aur server (world.js) ki takkar ek jaisi
 const header = fs.readFileSync(__dirname + '/../app/src/main/cpp/world.h', 'utf8');
 const table = name => {
-  const body = header.match(new RegExp(name + '(?:\\[\\w*\\])? = (\\{[^{}]*\\}|\\{[\\s\\S]*?\\n\\};)'))[1];
+  const body = header.match(new RegExp(name + '(?:\\[\\w*\\])? = (\\{[^{}]*\\}|\\{(?:\\s*\\{[^{}]*\\},?(?:\\s*//.*)?)*\\s*\\})'))[1];
   return body.replace(/(\d)f/g, '$1').match(/-?\d+(\.\d+)?/g).map(Number);
 };
 assert.deepStrictEqual(table('HOUSE_WALLS'), W.HOUSE_WALLS.flat(), 'deewar alag');
@@ -35,6 +35,16 @@ assert.deepStrictEqual(table('PROP_SOLID'), W.PROP_SOLID);
 assert.deepStrictEqual(table('PROP_TALL'), W.PROP_TALL);
 assert.deepStrictEqual(table('MAG'), W.MAG);
 assert.deepStrictEqual(table('PIVOT_H'), W.PIVOT_H);
+assert.deepStrictEqual(table('CITY_BUILDINGS'), W.CITY_BUILDINGS.flat(), 'imarat alag');
+assert.deepStrictEqual(table('CITY_CARS'), W.CITY_CARS.flat(), 'gaadi alag');
+assert.deepStrictEqual(table('CITY_LOOT'), W.CITY_LOOT.flat());
+assert.deepStrictEqual(table('BRIDGES'), W.BRIDGES);
+// pul par raasta khula, paani band
+for (const x of W.BRIDGES) assert(!inWall(x, 30, 0.4), 'pul band');
+assert(inWall(18, 30, 0.4) && inWall(-18, 30, 0.4), 'paani khula');
+for (const [x, z] of W.CITY_LOOT) assert(!inWall(x, z, 0.3), `city loot andar ${x},${z}`);
+for (const [x, z, s] of W.CITY_SOLIDS) assert(s !== undefined);
+assert(!inWall(0, 0, 0.5));
 // hall se har kamre tak raasta (chalne wale ka aadha naap 0.4)
 {
   const [hx, hz] = W.houses[0], seen = new Set(), queue = [[0, 0]], step = 0.25;

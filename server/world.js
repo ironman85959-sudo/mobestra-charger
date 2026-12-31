@@ -83,7 +83,7 @@ function clearPath(solids, ax, ay, az, bx, by, bz) {
 const MAP = 300; // map ki radius (metre)
 const BAZAAR = 0, VILLAGE = 1, ROCKS = 2, FOREST = 3, DEPOT = 4, LAKE = 5, CAMP = 6; // world.h ke AreaKind
 const areas = [ // naam, x, z, kism, kitne ghar
-  ['Beech Bazaar', 0, 0, BAZAAR, 4], ['Dhaan Nagar', 140, 0, VILLAGE, 6], ['Patthar Tila', -140, 0, ROCKS, 2],
+  ['Mobestra City', 0, 0, BAZAAR, 0], ['Dhaan Nagar', 140, 0, VILLAGE, 6], ['Patthar Tila', -140, 0, ROCKS, 2],
   ['Jungle Basti', 0, 140, FOREST, 3], ['Lakdi Godown', 0, -140, DEPOT, 3], ['Neel Jheel', 100, 100, LAKE, 2],
   ['Tambu Camp', -100, -100, CAMP, 1], ['Upar Gaon', -100, 100, VILLAGE, 4], ['Niche Gaon', 100, -100, VILLAGE, 4],
   ['Sheher Chowk', -210, 130, BAZAAR, 6], ['Purana Qila', 210, 130, ROCKS, 6], ['Railway Godown', -210, -130, DEPOT, 6],
@@ -97,7 +97,39 @@ for (const [, cx, cz, kind, count] of areas)
     houses.push([cx + dx, cz + dz]);
   }
 
+houses.push([-18, 12], [18, 12]); // city ke ghar
+
 // ped-patthar: 0-2 ped, 3-4 patthar, 5 jhaadi, 6 ghaas, 7 phool, 8 lattha, 9 tambu, 10 aag
+// ---------- Mobestra City (world.h se milna chahiye) ----------
+const CITY_BUILDINGS = [[-56, -56, 22, 22, 34, 0], [-18, -56, 18, 18, 48, 1], [18, -57, 20, 20, 26, 2], [56, -56, 22, 20, 40, 1], [-58, -18, 16, 18, 18, 2], [-19, -19, 16, 16, 30, 0], [19, -18, 18, 16, 56, 1], [57, -18, 20, 18, 22, 0], [-56, 12, 20, 10, 12, 2], [56, 12, 20, 10, 16, 0], [-56, 43, 22, 9, 14, 2], [56, 43, 22, 9, 20, 1]];
+const CITY_CARS = [[-2.8, -12, 0, 0], [2.8, -27, 0, 1], [-38.8, 14, 0, 2], [38.8, -48, 0, 3], [33.2, -10, 0, 4], [-16, -33.2, 1, 1], [20, 2.8, 1, 0], [-52, -38.8, 1, 2], [2.8, 46, 0, 3], [-33.2, -60, 0, 4], [48, 51.2, 1, 0], [-20, 56.8, 1, 1]];
+const CITY_LOOT = [[0, -36], [-36, 0], [36, 0], [0, -60], [-48, -36], [48, -36], [-18, 0], [18, -36], [0, 18], [-36, 48], [36, 48], [-10, 43], [14, 43], [0, 66], [-24, 70], [30, 68], [-60, 0], [60, 0]];
+const BRIDGES = [-36, 0, 36], RIVER_Z = 30, RIVER_HALF = 7, RIVER_LONG = 90, BRIDGE_HALF = 5;
+const CITY_SOLIDS = [];
+for (const [x, z, w, d, h] of CITY_BUILDINGS) CITY_SOLIDS.push([x, z, w, d, h]);
+for (const [x, z, turn] of CITY_CARS) CITY_SOLIDS.push([x, z, turn ? 4.4 : 2.0, turn ? 2.0 : 4.4, 1.5]);
+{
+  let from = -RIVER_LONG;
+  for (let i = 0; i <= 3; i++) {
+    const to = i < 3 ? BRIDGES[i] - BRIDGE_HALF : RIVER_LONG;
+    CITY_SOLIDS.push([(from + to) / 2, RIVER_Z, to - from, RIVER_HALF * 2, 0]);
+    if (i < 3) from = BRIDGES[i] + BRIDGE_HALF;
+  }
+}
+const cityClear = (x, z, pad) =>
+  ![-36, 0, 36].some(r => Math.abs(x - r) < 6 + pad && Math.abs(z) < 76) &&
+  ![-36, 0, 54].some(r => Math.abs(z - r) < 6 + pad && Math.abs(x) < 76) &&
+  !CITY_BUILDINGS.some(([bx, bz, w, d]) => Math.abs(x - bx) < w / 2 + 1 + pad && Math.abs(z - bz) < d / 2 + 1 + pad) &&
+  Math.abs(z - RIVER_Z) > RIVER_HALF + 1 + pad;
+const inCity = (x, z) => Math.abs(x) < 80 && z > -80 && z < 86;
+function bridgeWaypoint(x, z, tx, tz) {
+  if ((z - RIVER_Z) * (tz - RIVER_Z) >= 0 || Math.abs(x) > RIVER_LONG) return [tx, tz];
+  let best = BRIDGES[0];
+  for (const b of BRIDGES) if (Math.abs(x - b) < Math.abs(x - best)) best = b;
+  const side = z > RIVER_Z ? 1 : -1;
+  return [best, RIVER_Z + (Math.abs(x - best) > 2 ? side : -side) * (RIVER_HALF + 3)];
+}
+
 const PROP_SOLID = [0.35, 0.4, 0.4, 1.3, 1.1, 0, 0, 0, 1.1, 1.4, 0];
 const PROP_TALL = [99, 99, 99, 1.7, 2.4, 0, 0, 0, 0.6, 2.0, 0];
 let seed = 7;
@@ -109,6 +141,7 @@ function cluster(cx, cz, count, spread, types) {
     const x = +(cx + Math.cos(t) * r).toFixed(1), z = +(cz + Math.sin(t) * r).toFixed(1), type = types[i % types.length];
     const pad = PROP_SOLID[type] * s + 1.2;
     if (Math.hypot(x, z) > MAP - 3) continue;
+    if (inCity(x, z)) continue;
     if (houses.some(([hx, hz]) => Math.abs(x - hx) < HOUSE_W + pad && Math.abs(z - hz) < HOUSE_D + pad)) continue;
     if (PROP_SOLID[type] && areas.some(a => a[3] === LAKE && Math.hypot(x - a[1], z - a[2]) < 12)) continue;
     props.push([type, x, z, +s.toFixed(2)]);
@@ -126,6 +159,16 @@ cluster(-210, -130, 25, 30, [8, 5]);
 cluster(0, 0, 650, MAP, [0, 2, 5, 3, 1]);
 cluster(0, 0, 2000, MAP, [6, 6, 7, 6, 6]);
 
-module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, AMMO_MAX, AMMO_PACK, ammoGun, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID, PROP_TALL,
+// park aur jungle
+for (let i = 0, placed = 0; i < 4000 && placed < 260; i++) {
+  const park = i % 5 === 0;
+  const x = +(rand() * (park ? 62 : 150) - (park ? 31 : 75)).toFixed(1), z = +(park ? 39 + rand() * 10 : 60 + rand() * 26).toFixed(1);
+  const type = park ? [0, 6, 7, 5, 6][placed % 5] : [0, 2, 1, 5, 6, 0, 2][placed % 7], s = +(0.8 + rand() * 0.4).toFixed(2);
+  if (!cityClear(x, z, PROP_SOLID[type] * s)) continue;
+  props.push([type, x, z, s]);
+  placed++;
+}
+
+module.exports = { CITY_BUILDINGS, CITY_CARS, CITY_LOOT, CITY_SOLIDS, BRIDGES, inCity, cityClear, bridgeWaypoint, PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, AMMO_MAX, AMMO_PACK, ammoGun, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID, PROP_TALL,
   MAG, RELOAD_TIME, JUMP_TIME, PICK_TIME, DEAD_TIME, HEAD_BONUS, RELOADING, PICKING, DEAD, jumpHeight, HOUSE_W, HOUSE_D, HOUSE_WALLS, HOUSE_ITEMS,
   PIVOT_H, aimRay, hitBody, clearPath };

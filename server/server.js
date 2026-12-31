@@ -18,11 +18,12 @@ const crates = [];
 for (let i = 0; i < 220; i++) {
   const a = i * 2.4, r = 10 + (i * 37) % (MAP - 15), s = 1.5 + (i % 3) * 0.6;
   const x = +(Math.cos(a) * r).toFixed(2), z = +(Math.sin(a) * r).toFixed(2);
-  if (Math.hypot(x, z) > 8 && !W.houses.some(([hx, hz]) => Math.abs(x - hx) < 11.5 && Math.abs(z - hz) < 8.5)) crates.push([x, z, s]);
+  if (Math.hypot(x, z) > 8 && !W.inCity(x, z) && !W.houses.some(([hx, hz]) => Math.abs(x - hx) < 11.5 && Math.abs(z - hz) < 8.5)) crates.push([x, z, s]);
 }
 const solids = crates.map(([x, z, s]) => [x, z, s, s, Math.min(s, 1.4)]);
 for (const [hx, hz] of W.houses) for (const [x, z, w, d, h] of W.HOUSE_SOLIDS) solids.push([hx + x, hz + z, w, d, h]);
 
+solids.push(...W.CITY_SOLIDS);
 for (const [type, x, z, s] of W.props) if (W.PROP_SOLID[type]) solids.push([x, z, W.PROP_SOLID[type] * s * 2, W.PROP_SOLID[type] * s * 2, W.PROP_TALL[type] * s]);
 
 // jaali (grid): har takkar par sirf aas-paas ki cheezein dekho (server kamzor hai)
@@ -63,6 +64,7 @@ function makeLoot() {
   const loot = [];
   let n = 0;
   for (const [hx, hz] of W.houses) for (const [x, z] of W.HOUSE_LOOT) loot.push({ type: n++ % W.LOOT_TYPES, x: hx + x, z: hz + z });
+  for (const [x, z] of W.CITY_LOOT) loot.push({ type: n++ % W.LOOT_TYPES, x, z });
   for (let i = 0; i < 150; i++) loot.push({ type: i % W.LOOT_TYPES, ...freeSpot() });
   return loot;
 }
@@ -136,7 +138,7 @@ class Room {
       }
       const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: [24, 0, 0], clip: [W.MAG[0], 0, 0], pitch: -0.04, jump: 0, reload: 0, picking: 0, dead: 0, pick: 0, moving: false,
         skin: ws ? ws.skin : Math.floor(Math.random() * 5), meds: 1, healing: 0, stance: 0, flash: 0 };
-      if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, v: 5, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
+      if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, v: 6, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
       this.units.push(u);
     }
   }
@@ -176,7 +178,11 @@ class Room {
     if (outside) u.angle = Math.atan2(-u.x, -u.z);
     else if (target) u.angle = Math.atan2(target.x - u.x, target.z - u.z);
     else if (Math.random() < 0.02) u.angle = Math.random() * Math.PI * 2;
-    if (outside || !target || best > 12) move(u, Math.sin(u.angle) * 3.4 * TICK, Math.cos(u.angle) * 3.4 * TICK);
+    if (outside || !target || best > 12) {
+      const [wx, wz] = target ? W.bridgeWaypoint(u.x, u.z, target.x, target.z) : [null, null];
+      const go = target && !outside ? Math.atan2(wx - u.x, wz - u.z) : u.angle;
+      move(u, Math.sin(go) * 3.4 * TICK, Math.cos(go) * 3.4 * TICK);
+    }
     if (target && best < 20 && u.cool <= 0) {
       u.flash = 0.15;
       const yaw = Math.atan2(target.x - u.x, target.z - u.z) + (Math.random() - 0.5) * 0.14;

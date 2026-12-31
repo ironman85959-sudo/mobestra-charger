@@ -61,6 +61,44 @@ inline void addProp(std::vector<Rect>& solids, const Prop& p) {
     if (half > 0) solids.push_back({p.x, p.z, half * 2, half * 2, PROP_TALL[p.type] * p.s});
 }
 
+// ---------- Mobestra City (server/world.js se hamesha milna chahiye) ----------
+struct Building { float x, z, w, d, h; int style; };
+const Building CITY_BUILDINGS[] = {{-56, -56, 22, 22, 34, 0}, {-18, -56, 18, 18, 48, 1}, {18, -57, 20, 20, 26, 2}, {56, -56, 22, 20, 40, 1}, {-58, -18, 16, 18, 18, 2}, {-19, -19, 16, 16, 30, 0}, {19, -18, 18, 16, 56, 1}, {57, -18, 20, 18, 22, 0}, {-56, 12, 20, 10, 12, 2}, {56, 12, 20, 10, 16, 0}, {-56, 43, 22, 9, 14, 2}, {56, 43, 22, 9, 20, 1}};
+struct Car { float x, z; int turn, paint; };  // turn 0 = lambai z me
+const Car CITY_CARS[] = {{-2.8f, -12, 0, 0}, {2.8f, -27, 0, 1}, {-38.8f, 14, 0, 2}, {38.8f, -48, 0, 3}, {33.2f, -10, 0, 4}, {-16, -33.2f, 1, 1}, {20, 2.8f, 1, 0}, {-52, -38.8f, 1, 2}, {2.8f, 46, 0, 3}, {-33.2f, -60, 0, 4}, {48, 51.2f, 1, 0}, {-20, 56.8f, 1, 1}};
+const Spot CITY_LOOT[] = {{0, -36}, {-36, 0}, {36, 0}, {0, -60}, {-48, -36}, {48, -36}, {-18, 0}, {18, -36}, {0, 18}, {-36, 48}, {36, 48}, {-10, 43}, {14, 43}, {0, 66}, {-24, 70}, {30, 68}, {-60, 0}, {60, 0}};
+const float BRIDGES[3] = {-36, 0, 36};
+const float RIVER_Z = 30, RIVER_HALF = 7, RIVER_LONG = 90, BRIDGE_HALF = 5;
+
+inline void addCity(std::vector<Rect>& solids) {
+    for (const auto& b : CITY_BUILDINGS) solids.push_back({b.x, b.z, b.w, b.d, b.h});
+    for (const auto& c : CITY_CARS) solids.push_back({c.x, c.z, c.turn ? 4.4f : 2.0f, c.turn ? 2.0f : 4.4f, 1.5f});
+    // nadi: pul ke alawa paani me nahi ja sakte; h = 0, isliye goli upar se nikalti hai
+    float from = -RIVER_LONG;
+    for (int i = 0; i <= 3; i++) {
+        const float to = i < 3 ? BRIDGES[i] - BRIDGE_HALF : RIVER_LONG;
+        solids.push_back({(from + to) / 2, RIVER_Z, to - from, RIVER_HALF * 2, 0});
+        if (i < 3) from = BRIDGES[i] + BRIDGE_HALF;
+    }
+}
+// sadak, imarat ya nadi par ped na ugen
+inline bool cityClear(float x, float z, float pad) {
+    for (float road : {-36.0f, 0.0f, 36.0f}) if (std::fabs(x - road) < 6 + pad && std::fabs(z) < 76) return false;
+    for (float road : {-36.0f, 0.0f, 54.0f}) if (std::fabs(z - road) < 6 + pad && std::fabs(x) < 76) return false;
+    for (const auto& b : CITY_BUILDINGS) if (std::fabs(x - b.x) < b.w / 2 + 1 + pad && std::fabs(z - b.z) < b.d / 2 + 1 + pad) return false;
+    return std::fabs(z - RIVER_Z) > RIVER_HALF + 1 + pad;
+}
+inline bool inCity(float x, float z) { return std::fabs(x) < 80 && z > -80 && z < 86; }
+// dushman nadi paar karne ke liye pehle pul par jaaye
+inline void bridgeWaypoint(float x, float z, float& tx, float& tz) {
+    if ((z - RIVER_Z) * (tz - RIVER_Z) >= 0 || std::fabs(x) > RIVER_LONG) return;
+    float best = BRIDGES[0];
+    for (float b : BRIDGES) if (std::fabs(x - b) < std::fabs(x - best)) best = b;
+    const float side = z > RIVER_Z ? 1.0f : -1.0f;
+    tx = best;
+    tz = RIVER_Z + (std::fabs(x - best) > 2 ? side : -side) * (RIVER_HALF + 3);
+}
+
 inline bool insideHouse(const Spot& h, float x, float z) { return std::fabs(x - h.x) < HOUSE_W && std::fabs(z - h.z) < HOUSE_D; }
 
 inline void addHouse(std::vector<Rect>& solids, const Spot& h) {

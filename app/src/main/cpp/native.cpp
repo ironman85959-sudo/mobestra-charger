@@ -1,5 +1,8 @@
 // OpenGL ES 2 renderer aur Kotlin se jodne wala JNI.
-#include <GLES2/gl2.h>
+#include <GLES3/gl3.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include <jni.h>
 #include <chrono>
 #include <cmath>
@@ -7,6 +10,7 @@
 #include <mutex>
 #include "anim_data.h"
 #include "game.h"
+#include "gfx.h"
 #include "net.h"
 
 namespace {
@@ -29,6 +33,7 @@ GLuint photos[5] = {0, 0, 0, 0, 0};  // eent, plaster, concrete, jung laga lohaa
 GLuint atlasTex = 0, skyTex = 0, skyProgram = 0;
 GLint nrmLoc = -1, uvLoc = -1, palLoc = -1, usePalLoc = -1;
 float camDir[3] = {0, 0, 1}, camFov = 55;
+float eye[3] = {0, 2, 0};
 float aspect = 2;
 std::atomic<bool> scoped{false};
 
@@ -103,7 +108,8 @@ void setCamera(float x, float y, float z, float yaw, float pitch, int stance, bo
     const float ex = r.x - r.dx * back, ey = std::max(0.3f, r.y - r.dy * back), ez = r.z - r.dz * back;
     camFov = scoped ? 22 : 58;
     camDir[0] = r.dx; camDir[1] = r.dy; camDir[2] = r.dz;
-    viewProjection = multiply(perspective(camFov, 0.3f, 240), lookAt(ex, ey, ez, ex + r.dx, ey + r.dy, ez + r.dz));
+    eye[0] = ex; eye[1] = ey; eye[2] = ez;
+    viewProjection = multiply(perspective(camFov, 0.3f, 420), lookAt(ex, ey, ez, ex + r.dx, ey + r.dy, ez + r.dz));
 }
 
 // 5 face: upar, saamne, bayein, dayein, peeche
@@ -123,13 +129,6 @@ void buildCube() {
     for (const auto& f : faces)
         for (int i : order)
             for (int k = 0; k < 3; k++) cube[n++] = f[i * 3 + k] / 2;
-}
-
-GLuint shader(GLenum type, const char* code) {
-    GLuint s = glCreateShader(type);
-    glShaderSource(s, 1, &code, nullptr);
-    glCompileShader(s);
-    return s;
 }
 
 // tileable noise texture: mitti, ghaas, deewar par daane
@@ -156,86 +155,67 @@ void buildNoise() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 }
 
-GLuint link(const char* vs, const char* fs) {
-    GLuint p = glCreateProgram();
-    glAttachShader(p, shader(GL_VERTEX_SHADER, vs));
-    glAttachShader(p, shader(GL_FRAGMENT_SHADER, fs));
-    glLinkProgram(p);
-    return p;
+GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc;
+GLuint postProgram = 0, dotProgram = 0;
+gfx::Target shadowMap, mirror, scene;
+int screenW = 2, screenH = 2;
+std::atomic<int> quality{1};  // 1 = ultra, 0 = halka
+int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0;
+int pass = 0;  // 0 asli, 1 shadow, 2 parchhai
+float raining = 0, wetness = 0;
+
+void upload(size_t i) {
+    glBindBuffer(GL_ARRAY_BUFFER, meshBuffer[i]);
+    glBufferData(GL_ARRAY_BUFFER, meshData[i].size(), meshData[i].data(), GL_STATIC_DRAW);
 }
 
 void setupGl() {
     buildCube();
-    // roshni HDRI aasmaan jaisi: upar se neela-safed, neeche se zameen ki, aur sooraj
-    program = link(
-        "uniform mat4 m; uniform mat4 w; uniform vec4 c; uniform float u; uniform float usePal; uniform vec3 pal[8];"
-        "attribute vec3 p; attribute vec4 col; attribute vec3 nrm; attribute vec2 tc;"
-        "varying vec3 v; varying vec2 uv; varying vec2 at; varying float f;"
-        "void main(){vec3 base=col.rgb; if(usePal>0.5){int i=int(col.a*255.0+0.5); if(i>0) base=pal[i];}"
-        "vec3 n=normalize((w*vec4(nrm,0.0)).xyz);"
-        "vec3 light=mix(vec3(0.42,0.38,0.32),vec3(0.66,0.70,0.78),n.y*0.5+0.5)+vec3(0.52,0.47,0.38)*max(dot(n,vec3(0.35,0.83,0.42)),0.0);"
-        "v=base*c.rgb*light; at=tc; gl_Position=m*vec4(p,1.0); vec3 q=(w*vec4(p,1.0)).xyz;"
-        "uv=mix((q.xz+q.yy)*0.22, vec2(q.x+q.z,-q.y)*0.4, u); f=clamp((gl_Position.w-40.0)/200.0,0.0,0.85);}",
-        "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
-        "uniform vec4 c; uniform sampler2D t; uniform sampler2D s; uniform sampler2D a; uniform float k; uniform float h;"
-        "varying vec3 v; varying vec2 uv; varying vec2 at; varying float f;"
-        "void main(){vec4 x=texture2D(a,at); if(x.a<0.45) discard;"
-        "float n=texture2D(t,uv).r*0.6+texture2D(t,uv*0.11).r*0.4;"
-        "vec3 r=mix(v*x.rgb*mix(1.0,n*2.0,k), texture2D(s,uv).rgb*clamp(dot(v,vec3(0.45)),0.4,1.2), h);"
-        "gl_FragColor=vec4(mix(r,vec3(0.82,0.83,0.86),f),c.a);}");
-    posLoc = glGetAttribLocation(program, "p");
-    colLoc = glGetAttribLocation(program, "col");
-    nrmLoc = glGetAttribLocation(program, "nrm");
-    uvLoc = glGetAttribLocation(program, "tc");
-    matrixLoc = glGetUniformLocation(program, "m");
-    colorLoc = glGetUniformLocation(program, "c");
-    worldLoc = glGetUniformLocation(program, "w");
-    detailLoc = glGetUniformLocation(program, "k");
-    palLoc = glGetUniformLocation(program, "pal");
-    usePalLoc = glGetUniformLocation(program, "usePal");
-    // HDRI aasmaan: poori screen ka ek triangle
-    skyProgram = link(
-        "attribute vec2 p; uniform vec3 fw; uniform vec3 rt; uniform vec3 up; varying vec3 d;"
-        "void main(){d=fw+rt*p.x+up*p.y; gl_Position=vec4(p,0.0,1.0);}",
-        "precision mediump float; uniform sampler2D t; varying vec3 d;"
-        "void main(){vec3 n=normalize(d); vec2 uv=vec2(atan(n.x,-n.z)*0.15915+0.5, clamp(1.0-asin(clamp(n.y,0.0,1.0))*0.63662,0.01,0.975));"
-        "gl_FragColor=vec4(mix(texture2D(t,uv).rgb, vec3(0.82,0.83,0.86), clamp(1.0-n.y*9.0,0.0,1.0)),1.0);}");
-    buildNoise();
-    photoLoc = glGetUniformLocation(program, "h");
-    wallLoc = glGetUniformLocation(program, "u");
+    program = gfx::link(gfx::WORLD_VS, gfx::WORLD_FS);
+    skyProgram = gfx::link(gfx::SCREEN_VS, gfx::SKY_FS);
+    postProgram = gfx::link(gfx::SCREEN_VS, gfx::POST_FS);
+    dotProgram = gfx::link(gfx::DOT_VS, gfx::DOT_FS);
+    auto at = [](const char* name) { return glGetUniformLocation(program, name); };
+    posLoc = glGetAttribLocation(program, "p"); colLoc = glGetAttribLocation(program, "col");
+    nrmLoc = glGetAttribLocation(program, "nrm"); uvLoc = glGetAttribLocation(program, "tc");
+    matrixLoc = at("m"); colorLoc = at("c"); worldLoc = at("w"); detailLoc = at("k");
+    palLoc = at("pal"); usePalLoc = at("usePal"); photoLoc = at("h"); wallLoc = at("u");
+    matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
+    reflOnLoc = at("reflOn"); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
     glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "s"), 1);
-    glUniform1i(glGetUniformLocation(program, "a"), 2);
+    glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
+    glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5);
+    buildNoise();
+    // sky.jpg ke mipmap (environment map) Kotlin banata hai
+    // code se bane mesh models ke peeche jodo (context dobara bane to na doharayein)
+    static size_t loaded = 0;
+    if (!loaded || meshData.size() < loaded + 4) {
+        loaded = meshData.size();
+        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains()}) meshData.push_back(m.bytes);
+    }
+    carBodyId = loaded; carGlassId = loaded + 1; wheelId = loaded + 2; mountainId = loaded + 3;
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
-    for (size_t i = 0; i < meshData.size(); i++) {
-        glBindBuffer(GL_ARRAY_BUFFER, meshBuffer[i]);
-        glBufferData(GL_ARRAY_BUFFER, meshData[i].size(), meshData[i].data(), GL_STATIC_DRAW);
-    }
+    for (size_t i = 0; i < meshData.size(); i++) upload(i);
+    shadowMap = mirror = scene = gfx::Target{};  // naya context
     glEnable(GL_DEPTH_TEST);
-    glClearColor(0.82f, 0.83f, 0.86f, 1.0f);
     hasLast = false;
 }
 
 void drawSky() {
-    if (!skyTex) return;
+    if (!skyTex || pass == 1) return;
     const float t = std::tan(camFov * 3.14159265f / 360.0f);
     const float fx = camDir[0], fy = camDir[1], fz = camDir[2], l = std::sqrt(fx * fx + fz * fz);
-    const float rx = -fz / l, rz = fx / l;
+    const float rx = -fz / l, rz = fx / l, flip = pass == 2 ? -1.0f : 1.0f;
     glUseProgram(skyProgram);
-    glUniform3f(glGetUniformLocation(skyProgram, "fw"), fx, fy, fz);
+    glUniform3f(glGetUniformLocation(skyProgram, "fw"), fx, fy * flip, fz);
     glUniform3f(glGetUniformLocation(skyProgram, "rt"), rx * t * aspect, 0, rz * t * aspect);
-    glUniform3f(glGetUniformLocation(skyProgram, "up"), -rz * fy * t, (rz * fx - rx * fz) * t, rx * fy * t);
+    glUniform3f(glGetUniformLocation(skyProgram, "up"), -rz * fy * t, (rz * fx - rx * fz) * t * flip, rx * fy * t);
+    glUniform1f(glGetUniformLocation(skyProgram, "rain"), raining);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, skyTex);
-    const float corners[6] = {-1, -1, 3, -1, -1, 3};
-    const GLint p = glGetAttribLocation(skyProgram, "p");
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
     glDisable(GL_DEPTH_TEST);
-    glEnableVertexAttribArray(p);
-    glVertexAttribPointer(p, 2, GL_FLOAT, GL_FALSE, 0, corners);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glDisableVertexAttribArray(p);
+    glDrawArrays(GL_TRIANGLES, 0, 3);  // bina attribute ke
     glEnable(GL_DEPTH_TEST);
 }
 
@@ -244,8 +224,17 @@ Mat placed(float x, float y, float z, float w, float h, float d, float angle) {
     return Mat{{c * w, 0, -s * w, 0, 0, h, 0, 0, s * d, 0, c * d, 0, x, y, z, 1}};
 }
 
+const float WATER_Y = -0.3f;
+const Mat* lightOverride = nullptr;
+bool reflecting = false;
+
 void setMatrix(const Mat& world) {
-    const Mat mvp = multiply(viewProjection, world);
+    Mat vp = lightOverride ? *lightOverride : viewProjection;
+    if (reflecting) {  // y ko paani ki satah par palto
+        const Mat flip{{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2 * WATER_Y, 0, 1}};
+        vp = multiply(viewProjection, flip);
+    }
+    const Mat mvp = multiply(vp, world);
     glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
     glUniformMatrix4fv(worldLoc, 1, GL_FALSE, world.m);
 }
@@ -263,6 +252,7 @@ void surface(int id, bool wall = false) {
 void cubeState() {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
+    glEnableVertexAttribArray(posLoc);
     glDisableVertexAttribArray(colLoc);
     glDisableVertexAttribArray(nrmLoc);
     glDisableVertexAttribArray(uvLoc);
@@ -329,6 +319,8 @@ void soldier(const Look& s) {
     glUniform3fv(palLoc, 8, palette);
     if (s.marker) box(s.x, 0.03f, s.z, 0.9f, 0.04f, 0.9f, s.marker, s.angle);
     glUniform1f(usePalLoc, 1);
+    glUniform1i(matLoc, gfx::CLOTH);
+    struct Restore { ~Restore() { glUniform1i(matLoc, gfx::PLAIN); } } restore;
     const Mat root = placed(s.x, s.y, s.z, 1, 1, 1, s.angle);
     if (s.action == DEAD || s.action == PICKING) {  // poore badan ki animation
         const int first = s.action == DEAD ? F_DEATH_AT : F_PICK_AT, count = s.action == DEAD ? F_DEATH_N : F_PICK_N;
@@ -381,16 +373,23 @@ void prop(const Prop& p) {
 
 // ilaake ke hisaab se zameen ka rang, raaste aur jheel
 void terrain(float px, float pz, float size, const std::vector<Area>& areas) {
-    box(0, -0.5f, 0, size, 1, size, 0x5C6B3A);
-    for (int i = -12; i <= 16; i++)  // ghaas ke halke-gehre tukde
-        for (int k = -16; k <= 16; k++) {
-            const float x = i * 19.0f + ((i * 7 + k * 13) % 5), z = k * 19.0f + ((i * 3 + k * 11) % 7);
-            if ((i + k * 3) % 3 == 0 && std::fabs(x - px) < 70 && std::fabs(z - pz) < 70)
-                box(x, 0.002f, z, 11, 0.004f, 9, (i + k) % 2 ? 0x4A5A32 : 0x6E7044, (i * k) * 0.3f);
-        }
+    glUniform1i(matLoc, gfx::GRASSLAND);
+    const float half = size / 2, north = RIVER_Z - RIVER_HALF, south = RIVER_Z + RIVER_HALF, side = half - RIVER_LONG;
+    box(0, -1.5f, (north - half) / 2, size, 3, north + half, 0x55663A);
+    box(0, -1.5f, (south + half) / 2, size, 3, half - south, 0x55663A);
+    if (side > 0)
+        for (float x : {-RIVER_LONG - side / 2, RIVER_LONG + side / 2}) box(x, -1.5f, RIVER_Z, side, 3, RIVER_HALF * 2, 0x55663A);
+    box(0, -3.2f, RIVER_Z, RIVER_LONG * 2, 0.4f, RIVER_HALF * 2, 0x2A2A22);
+    glUniform1i(matLoc, gfx::PLAIN);
     for (const auto& a : areas) {
+        if (inCity(a.x, a.z)) continue;
         const float len = std::hypot(a.x, a.z);
-        if (len > 1) { surface(4); box(a.x / 2, 0.010f, a.z / 2, 4.5f, 0.012f, len, 0xB0B0B0, std::atan2(a.x, a.z)); surface(-1); }
+        if (len > 130) {
+            const float t = 80 / len;  // sadak shehar ke bahar se shuru
+            glUniform1i(matLoc, gfx::ASPHALT);
+            box(a.x * (1 + t) / 2, 0.010f, a.z * (1 + t) / 2, 4.5f, 0.012f, len * (1 - t), 0x4A4C50, std::atan2(a.x, a.z));
+            glUniform1i(matLoc, gfx::PLAIN);
+        }
         const unsigned ground = a.kind == ROCKS ? 0x8D8F86 : a.kind == FOREST ? 0x35482C : a.kind == DEPOT ? 0x9C8B6E
                               : a.kind == CAMP ? 0xB59A6A : a.kind == LAKE ? 0xD9C98F : 0xB8A17A;
         const float wide = a.kind == BAZAAR ? 22 : 34;
@@ -401,11 +400,7 @@ void terrain(float px, float pz, float size, const std::vector<Area>& areas) {
             box(a.x, 0.034f, a.z, 20, 0.014f, 20, 0x35606F, 0.785f);
         }
     }
-    // door ki dhundhli pahadiyan (aasmaan HDRI se hai)
-    for (int i = 0; i < 40; i++) {
-        const float t = i * 0.157f, r = size * 0.56f, h = 4 + (i * 7) % 6;
-        box(std::cos(t) * r, h / 2 - 1, std::sin(t) * r, size * 0.1f, h, 14, i % 2 ? 0x8496A0 : 0x93A4AC, -t + 1.5708f);
-    }
+    if (pass == 0) model(mountainId, 0, 0, 0, 0, size * 0.5f, size * 0.3f, size * 0.5f);
 }
 
 void bullet(float x, float y, float z, float angle, bool mine) {  // lambi lakeer (tracer)
@@ -489,27 +484,158 @@ void item(const Loot& l) {
     }
 }
 
+// ---------- shehar ----------
+void cylinder(float x, float y, float z, float r, float h, unsigned color) {
+    for (int i = 0; i < 3; i++) box(x, y + h / 2, z, r * 2 * 0.924f, h, r * 2 * 0.383f, color, i * 1.0472f);
+}
+
+void city(float px, float pz) {
+    if (std::fabs(px) > 200 || std::fabs(pz) > 200) return;
+    const float quarter = 1.5707963f;
+    surface(-1);
+    glUniform1f(detailLoc, 0);
+    // sadak, footpath aur safed-peeli lakeerein
+    const float ns[3] = {-36, 0, 36}, ew[3] = {-36, 0, 54};
+    glUniform1i(matLoc, gfx::CONCRETE);
+    for (float x : ns)
+        for (float side : {-5.9f, 5.9f}) {
+            box(x + side, 0.03f, (-76 + 23) / 2.0f, 1.8f, 0.08f, 99, 0xA8A49C);
+            box(x + side, 0.03f, (37 + 74) / 2.0f, 1.8f, 0.08f, 37, 0xA8A49C);
+        }
+    for (float z : ew)
+        for (float side : {-5.9f, 5.9f}) box(0, 0.035f, z + side, 152, 0.08f, 1.8f, 0xA8A49C);
+    glUniform1i(matLoc, gfx::ASPHALT);
+    for (float x : ns) {
+        box(x, 0.045f, (-76 + 23) / 2.0f, 10, 0.08f, 99, 0x45474C);
+        box(x, 0.045f, (37 + 74) / 2.0f, 10, 0.08f, 37, 0x45474C);
+    }
+    for (float z : ew) box(0, 0.05f, z, 152, 0.08f, 10, 0x45474C);
+    glUniform1i(matLoc, gfx::PLAIN);
+    if (pass == 0) {
+        for (float x : ns)
+            for (float z = -72; z < 72; z += 5) {
+                if (std::fabs(z - RIVER_Z) < 8 || std::fabs(x - px) > 50 || std::fabs(z - pz) > 50) continue;
+                if (std::fabs(z + 36) > 6 && std::fabs(z) > 6 && std::fabs(z - 54) > 6) box(x, 0.09f, z, 0.18f, 0.012f, 2.4f, 0xE8E4D8);
+            }
+        for (float z : ew)
+            for (float x = -72; x < 72; x += 5) {
+                if (std::fabs(x - px) > 50 || std::fabs(z - pz) > 50 || std::fabs(std::fabs(x) - 36) < 6 || std::fabs(x) < 6) continue;
+                box(x, 0.092f, z, 2.4f, 0.012f, 0.18f, 0xE0B030);
+            }
+        // chauraahe par zebra
+        for (float x : ns)
+            for (float z : {-36.0f, 0.0f})
+                for (float s = -4; s <= 4; s += 1.6f)
+                    for (float side : {-6.2f, 6.2f}) {
+                        if (std::fabs(x - px) > 45 || std::fabs(z - pz) > 45) continue;
+                        box(x + s, 0.095f, z + side, 0.8f, 0.012f, 2.0f, 0xDAD8D0);
+                    }
+    }
+    // imaratein
+    const unsigned walls[3] = {0xB7A18A, 0x8FA0B0, 0xC9C2B4};
+    for (const auto& b : CITY_BUILDINGS) {
+        glUniform1i(matLoc, gfx::FACADE);
+        box(b.x, b.h / 2, b.z, b.w, b.h, b.d, walls[b.style]);
+        if (b.h > 28) box(b.x, b.h + 3, b.z, b.w * 0.62f, 6, b.d * 0.62f, walls[(b.style + 1) % 3]);
+        glUniform1i(matLoc, gfx::CONCRETE);
+        box(b.x, b.h + 0.3f, b.z - b.d / 2 + 0.2f, b.w, 0.6f, 0.4f, 0xD8D4CC);
+        box(b.x, b.h + 0.3f, b.z + b.d / 2 - 0.2f, b.w, 0.6f, 0.4f, 0xD8D4CC);
+        box(b.x, 3.3f, b.z, b.w + 0.7f, 0.35f, b.d + 0.7f, 0x6A6660);  // dukaan ka chhajja
+        glUniform1i(matLoc, gfx::PAINT);
+        if (b.h > 28) { cylinder(b.x, b.h + 6, b.z, 0.18f, 8, 0x9AA0A8); box(b.x, b.h + 14.1f, b.z, 0.5f, 0.3f, 0.5f, 0xFF3030); }
+        else for (int i = 0; i < 3; i++) box(b.x - b.w * 0.25f + i * b.w * 0.24f, b.h + 0.6f, b.z + (i - 1) * 2.0f, 2, 1.2f, 1.6f, 0x9EA4AA);
+    }
+    // gaadiyan
+    const unsigned paints[5] = {0xC8202C, 0x1E5AA8, 0xE9E9EC, 0x14161A, 0xF2A900};
+    for (const auto& c : CITY_CARS) {
+        if (std::fabs(c.x - px) > 75 || std::fabs(c.z - pz) > 75) continue;
+        const float a = c.turn ? quarter : 0, sa = std::sin(a), ca = std::cos(a);
+        glUniform1i(matLoc, gfx::PAINT);
+        model(carBodyId, c.x, 0, c.z, a, 1, 1, 1, paints[c.paint]);
+        glUniform1i(matLoc, gfx::GLASS);
+        model(carGlassId, c.x, 0, c.z, a);
+        glUniform1i(matLoc, gfx::PAINT);
+        for (float sx : {-0.92f, 0.92f})
+            for (float sz : {-1.45f, 1.45f}) model(wheelId, c.x + ca * sx + sa * sz, 0.38f, c.z - sa * sx + ca * sz, a);
+        for (float sx : {-0.65f, 0.65f}) {
+            box(c.x + ca * sx + sa * 2.2f, 0.66f, c.z - sa * sx + ca * 2.2f, 0.34f, 0.14f, 0.08f, 0xFFF6D0, a);
+            box(c.x + ca * sx - sa * 2.22f, 0.72f, c.z - sa * sx - ca * 2.22f, 0.34f, 0.14f, 0.08f, 0xE0202A, a);
+        }
+    }
+    // pul: deck, railing, khambe
+    for (float x : BRIDGES) {
+        glUniform1i(matLoc, gfx::ASPHALT);
+        box(x, -0.15f, RIVER_Z, BRIDGE_HALF * 2, 0.4f, RIVER_HALF * 2 + 0.2f, 0x45474C);
+        glUniform1i(matLoc, gfx::CONCRETE);
+        for (float side : {-4.8f, 4.8f}) {
+            box(x + side, 1.0f, RIVER_Z, 0.25f, 0.18f, RIVER_HALF * 2, 0xD0CCC2);
+            for (float z = -7; z <= 7; z += 2) box(x + side, 0.5f, RIVER_Z + z, 0.22f, 0.9f, 0.22f, 0xC0BCB2);
+            for (float z : {-3.0f, 3.0f}) box(x + side * 0.7f, -1.7f, RIVER_Z + z, 1.1f, 2.8f, 1.1f, 0xA8A49C);
+        }
+    }
+    // nadi ke kinaare ki deewar
+    glUniform1i(matLoc, gfx::CONCRETE);
+    for (float z : {RIVER_Z - RIVER_HALF, RIVER_Z + RIVER_HALF}) box(0, -1.4f, z + (z < RIVER_Z ? 0.15f : -0.15f), RIVER_LONG * 2, 2.9f, 0.3f, 0x8C887E);
+    // park: fuhara aur bench
+    cylinder(-18, 0, 43, 3.0f, 0.55f, 0xC8C4BA);
+    cylinder(-18, 0.55f, 43, 0.6f, 1.6f, 0xC8C4BA);
+    glUniform1i(matLoc, gfx::GLASS);
+    cylinder(-18, 0.42f, 43, 2.7f, 0.16f, 0x3A8090);
+    glUniform1i(matLoc, gfx::PLAIN);
+    for (float x : {-24.0f, -12.0f, 10.0f, 20.0f}) {
+        box(x, 0.45f, 40.5f, 2.2f, 0.1f, 0.6f, 0x8A5A32);
+        box(x, 0.85f, 40.2f, 2.2f, 0.45f, 0.08f, 0x8A5A32);
+        for (float s : {-0.9f, 0.9f}) box(x + s, 0.22f, 40.5f, 0.12f, 0.45f, 0.5f, 0x303238);
+    }
+    // street lamp
+    glUniform1i(matLoc, gfx::PAINT);
+    for (float z : ew)
+        for (float x = -66; x <= 66; x += 22) {
+            if (std::fabs(x - px) > 60 || std::fabs(z - pz) > 60) continue;
+            cylinder(x, 0, z - 6.6f, 0.1f, 5.2f, 0x2A2E34);
+            box(x, 5.2f, z - 6.0f, 0.14f, 0.12f, 1.4f, 0x2A2E34);
+            box(x, 5.1f, z - 5.4f, 0.4f, 0.14f, 0.55f, 0xFFF0C0);
+        }
+    glUniform1i(matLoc, gfx::PLAIN);
+}
+
+// nadi ka paani (sirf asli pass me)
+void river() {
+    glUniform1i(matLoc, gfx::WATER);
+    surface(-1);
+    box(0, -0.55f, RIVER_Z, RIVER_LONG * 2, 0.5f, RIVER_HALF * 2 - 0.5f, 0xFFFFFF);
+    glUniform1i(matLoc, gfx::PLAIN);
+}
+
 // zameen, ghar, crate, ped: dono mode me ek jaisa. (px, pz) = player
 void scenery(float px, float pz, float size, const std::vector<Spot>& houses, const std::vector<Rect>& crates,
              const std::vector<Prop>& props, const std::vector<Area>& areas) {
     drawSky();
     glUseProgram(program);
+    glUniform3f(eyeLoc, eye[0], reflecting ? 2 * WATER_Y - eye[1] : eye[1], eye[2]);
     glEnableVertexAttribArray(posLoc);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, atlasTex);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, skyTex);
+    glUniform1i(matLoc, gfx::PLAIN);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, noiseTex);
     surface(-1);
     glUniform1f(usePalLoc, 0);
     glUniform1f(detailLoc, 0.7f);
-    terrain(px, pz, size, areas);
+    if (pass != 1) terrain(px, pz, size, areas);
+    city(px, pz);
+    if (pass == 0) river();
+    glUniform1f(detailLoc, 0.3f);
     for (const auto& h : houses)
-        if (std::fabs(h.x - px) < 70 && std::fabs(h.z - pz) < 70) house(h, true);
+        if (std::fabs(h.x - px) < (pass == 1 ? 35 : 80) && std::fabs(h.z - pz) < (pass == 1 ? 35 : 80)) house(h, true);
     for (const auto& c : crates)
         if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) surface(3, true), model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, c.h / 0.51f, c.d / 0.46f, 0xF0C890);
     surface(-1);
     for (const auto& p : props) {
-        const float reach = p.type == GRASS || p.type == FLOWER ? 28 : p.type <= PINE ? 65 : 75;  // chhoti ghaas sirf paas me
+        if (pass && (p.type == GRASS || p.type == FLOWER)) continue;
+        const float reach = p.type == GRASS || p.type == FLOWER ? 30 : pass == 1 ? 32 : p.type <= PINE ? 90 : 75;  // chhoti ghaas sirf paas me
         if (std::fabs(p.x - px) < reach && std::fabs(p.z - pz) < reach) prop(p);
     }
 }
@@ -553,8 +679,7 @@ void drawOnline() {
         const float ahead = std::min(age, 0.1f) * TRACER;
         bullet(k.x + std::sin(k.angle) * ahead, k.y, k.z + std::cos(k.angle) * ahead, k.angle, k.mine);
     }
-    drawSparks();
-    zoneWall(snap.radius, px, pz);
+    if (pass == 0) { drawSparks(); zoneWall(snap.radius, px, pz); }
 }
 
 void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned marker) {
@@ -574,7 +699,7 @@ void drawPractice() {
     if (!scoped) drawSoldier(game.me, game.weapon, game.skin, game.me.angle, 0xFFD23F);
     for (const auto& b : game.bots) drawSoldier(b, PISTOL, b.skin, b.angle, 0);
     for (const auto& k : game.shots) bullet(k.x, k.y, k.z, std::atan2(k.vx, k.vz), k.mine);
-    if (!game.hits.empty()) {
+    if (pass == 0 && !game.hits.empty()) {
         std::lock_guard<std::mutex> lock(shared);
         for (const auto& h : game.hits) {
             sparks.push_back({h.x, h.z, seconds()});
@@ -582,23 +707,175 @@ void drawPractice() {
         }
         game.hits.clear();
     }
-    drawSparks();
-    zoneWall(game.radius, px, pz);
+    if (pass == 0) { drawSparks(); zoneWall(game.radius, px, pz); }
 }
 
 // menu ke peeche: chuna hua character saamne khada (screen ke daayein taraf)
 void drawShowcase() {
     camFov = 40; camDir[0] = 0; camDir[1] = -0.13f; camDir[2] = -0.99f;
-    viewProjection = multiply(perspective(40, 0.3f, 220), lookAt(-1.7f, 1.9f, 5.6f, -1.7f, 1.15f, 0));
+    viewProjection = multiply(perspective(40, 0.3f, 420), lookAt(-1.7f, 1.9f, 5.6f, -1.7f, 1.15f, 0));
+    eye[0] = -1.7f; eye[1] = 1.9f; eye[2] = 5.6f;
     scenery(0, 0, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
     soldier({0, 0, 0, -0.45f + std::sin(seconds() * 0.6f) * 0.15f, game.skin, RIFLE, 0, 0, 0, 0, false, NOTHING, 0});
 }
 
-void draw() {
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+// is frame me camera kahan hai aur kya banana hai
+void world() {
     if (online) drawOnline();
     else if (game.state == START) drawShowcase();
     else drawPractice();
+}
+
+Mat orthoLight(float cx, float cz) {
+    const float half = 34;
+    // sooraj ki taraf se dekho
+    const float ex = cx + gfx::SUN[0] * 90, ey = gfx::SUN[1] * 90, ez = cz + gfx::SUN[2] * 90;
+    Mat o{};
+    o.m[0] = 1 / half; o.m[5] = 1 / half; o.m[10] = -2.0f / 179; o.m[14] = -181.0f / 179; o.m[15] = 1;
+    return multiply(o, lookAt(ex, ey, ez, cx, 0, cz));
+}
+
+// baarish aur fuhara: points; har frame naye jagah
+void particles(const Mat& vp) {
+    static std::vector<float> data;
+    auto flush = [&](GLenum mode, float r, float g, float b, float a, bool round) {
+        glUniform4f(glGetUniformLocation(dotProgram, "c"), r, g, b, a);
+        glUniform1f(glGetUniformLocation(dotProgram, "round_"), round);
+        const GLint p = glGetAttribLocation(dotProgram, "p"), sz = glGetAttribLocation(dotProgram, "size");
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glEnableVertexAttribArray(p); glEnableVertexAttribArray(sz);
+        glVertexAttribPointer(p, 3, GL_FLOAT, GL_FALSE, 16, data.data());
+        glVertexAttribPointer(sz, 1, GL_FLOAT, GL_FALSE, 16, data.data() + 3);
+        glDrawArrays(mode, 0, static_cast<GLsizei>(data.size() / 4));
+        glDisableVertexAttribArray(p); glDisableVertexAttribArray(sz);
+        data.clear();
+    };
+    auto add = [&](float x, float y, float z, float size) { data.insert(data.end(), {x, y, z, size}); };
+    auto rnd = [](int i) { const float v = std::sin(i * 12.9898f) * 43758.5453f; return v - std::floor(v); };
+    for (GLint i = 0; i < 8; i++) glDisableVertexAttribArray(i);
+    glUseProgram(dotProgram);
+    glUniformMatrix4fv(glGetUniformLocation(dotProgram, "m"), 1, GL_FALSE, vp.m);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
+    const float t = seconds(), px = scene.h * 0.9f;
+    for (int i = 0; i < 260; i++) {  // fuhara
+        const float life = std::fmod(t * 0.8f + rnd(i), 1.0f), a = rnd(i + 500) * 6.283f, out = life * (0.6f + rnd(i + 900) * 1.6f);
+        add(-18 + std::cos(a) * out, 2.2f + life * 3.4f - life * life * 5.0f, 43 + std::sin(a) * out, px * 0.09f);
+    }
+    flush(GL_POINTS, 0.82f, 0.93f, 1.0f, 0.55f, true);
+    for (int i = 0; i < 40; i++) {  // imarat ki chimni se dhuan
+        const float life = std::fmod(t * 0.09f + i / 40.0f, 1.0f);
+        add(-58 + life * 7 + rnd(i) * 1.5f, 19 + life * 12, -18 + rnd(i + 7) * 1.5f, px * (0.8f + life * 2.5f));
+    }
+    flush(GL_POINTS, 0.75f, 0.76f, 0.78f, 0.13f, true);
+    for (int i = 0; i < 160; i++) {  // hawa me dhool / patte chamakte
+        const float x = eye[0] + std::fmod(rnd(i) * 40 + t * 0.5f, 40.0f) - 20, z = eye[2] + rnd(i + 99) * 40 - 20;
+        add(x, 0.4f + rnd(i + 33) * 4 + std::sin(t + i) * 0.3f, z, px * 0.02f);
+    }
+    if (raining < 0.5f) flush(GL_POINTS, 1.0f, 0.93f, 0.7f, 0.5f, true); else data.clear();
+    if (raining > 0.02f) {
+        for (int i = 0; i < static_cast<int>(900 * raining); i++) {
+            const float x = eye[0] + rnd(i) * 36 - 18, z = eye[2] + rnd(i + 1000) * 36 - 18;
+            const float y = 14 - std::fmod(t * 18 + rnd(i + 2000) * 14, 14.0f);
+            add(x, y, z, 1); add(x + 0.05f, y - 0.55f, z, 1);
+        }
+        flush(GL_LINES, 0.75f, 0.82f, 0.95f, 0.38f, false);
+    }
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+
+float clockNow = -1;  // screenshot ke liye mausam fix kar sakte hain
+
+void draw() {
+    GLint screenFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screenFbo);
+    // mausam: har 4 minute me ek baar baarish; ghadi se, taaki sab players ko ek jaisa dikhe
+    const float cycle = clockNow >= 0 ? clockNow : std::fmod(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), 240.0);
+    raining = online || game.state != START ? std::max(0.0f, std::min({1.0f, (cycle - 170) / 12, (230 - cycle) / 12})) : 0.0f;
+    wetness = std::max(raining, cycle >= 230 ? 1 - (cycle - 230) / 10 : 0.0f);
+    const bool ultra = quality.load() == 1;
+    const float scale = ultra ? std::min(1.0f, 900.0f / screenH) : std::min(1.0f, 600.0f / screenH);
+    const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
+    gfx::resize(scene, w, h, true);
+    gfx::resize(mirror, w / 2, h / 2, true);
+    gfx::resize(shadowMap, ultra ? 1536 : 16, ultra ? 1536 : 16, false, true);
+    glUseProgram(program);
+    glUniform1f(timeLoc, seconds());
+    glUniform1f(rainLoc, raining);
+    glUniform1f(wetLoc, wetness);
+    glUniform3fv(sunLoc, 1, gfx::SUN);
+    glUniform2f(screenLoc, w, h);
+
+    auto unbind = [] {  // jis texture me likh rahe hain wo padhne me na laga ho
+        glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GL_TEXTURE0);
+    };
+    auto run = [&](int which, const gfx::Target& target, float clip) {
+        pass = which;
+        glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+        glViewport(0, 0, target.w, target.h);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glUseProgram(program);
+        glUniform1f(clipLoc, clip);
+        glBindTexture(GL_TEXTURE_2D, noiseTex);
+        surface(-1);
+        world();
+    };
+    // camera pehle tay karo (setCamera world() ke andar hota hai), isliye pichle frame ki aankh se shadow
+    static float focusX = 0, focusZ = 0;
+    const Mat light = orthoLight(focusX, focusZ);
+    glUseProgram(program);
+    glUniformMatrix4fv(lightLoc, 1, GL_FALSE, light.m);
+    glUniform1f(shadowOnLoc, 0);
+    glUniform1f(reflOnLoc, 0);
+    unbind();
+    if (ultra) {
+        lightOverride = &light;
+        run(1, shadowMap, -100);
+        lightOverride = nullptr;
+    }
+    const bool nearRiver = ultra && std::fabs(eye[2] - RIVER_Z) < 70 && std::fabs(eye[0]) < 110;
+    glUseProgram(program);
+    glUniform1f(shadowOnLoc, ultra ? 1 : 0);
+    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, shadowMap.depth); glActiveTexture(GL_TEXTURE0);
+    if (nearRiver) {  // planar reflection: paani ki satah par ulta camera
+        reflecting = true;
+        run(2, mirror, WATER_Y);
+        reflecting = false;
+    }
+    glUseProgram(program);
+    glUniform1f(reflOnLoc, nearRiver ? 1 : 0);
+    glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, nearRiver ? mirror.color : 0); glActiveTexture(GL_TEXTURE0);
+    run(0, scene, -100);
+    particles(viewProjection);
+    focusX = eye[0] + camDir[0] * 16; focusZ = eye[2] + camDir[2] * 16;
+
+    // post: screen par
+    for (GLint i = 0; i < 8; i++) glDisableVertexAttribArray(i);
+    glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+    glViewport(0, 0, screenW, screenH);
+    glUseProgram(postProgram);
+    auto at = [](const char* n) { return glGetUniformLocation(postProgram, n); };
+    const float* m = viewProjection.m;
+    const float sw = m[3] * gfx::SUN[0] + m[7] * gfx::SUN[1] + m[11] * gfx::SUN[2];
+    float sx = 0.5f, sy = 0.5f, seen = 0;
+    if (sw > 0.05f) {
+        sx = (m[0] * gfx::SUN[0] + m[4] * gfx::SUN[1] + m[8] * gfx::SUN[2]) / sw * 0.5f + 0.5f;
+        sy = (m[1] * gfx::SUN[0] + m[5] * gfx::SUN[1] + m[9] * gfx::SUN[2]) / sw * 0.5f + 0.5f;
+        seen = std::min(1.0f, sw * 2) * (1 - raining);
+    }
+    glUniform1i(at("colorT"), 0); glUniform1i(at("depthT"), 1);
+    glUniform2f(at("texel"), 1.0f / w, 1.0f / h);
+    glUniform2f(at("sunAt"), sx, sy);
+    glUniform1f(at("sunSeen"), seen);
+    glUniform1f(at("time"), std::fmod(seconds(), 100.0f));
+    glUniform1f(at("rain"), raining);
+    glUniform1f(at("quality"), ultra ? 1 : 0);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, scene.depth);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, scene.color);
+    glDisable(GL_DEPTH_TEST);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEnable(GL_DEPTH_TEST);
     std::lock_guard<std::mutex> lock(shared);
     screenMatrix = viewProjection;
 }
@@ -629,8 +906,10 @@ JNI(void, setTextures)(JNIEnv* env, jobject, jintArray ids) {
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) { setupGl(); }
 
+JNI(void, setQuality)(JNIEnv*, jobject, jint level) { quality = level; }
+
 JNI(void, surfaceChanged)(JNIEnv*, jobject, jint width, jint height) {
-    glViewport(0, 0, width, height);
+    screenW = width; screenH = height;
     aspect = static_cast<float>(width) / height;
 }
 

@@ -13,7 +13,7 @@ struct Soldier {
 };
 struct Shot { float x, y, z, vx, vy, vz; bool mine; float life; };
 struct Hit { float x, z, damage; bool kill, head; };
-const float PRACTICE_MAP = 90, SPEED[3] = {1, 0.55f, 0.25f}, TRACER = 90;
+const float PRACTICE_MAP = 105, SPEED[3] = {1, 0.55f, 0.25f}, TRACER = 90;
 
 enum State { START = 0, PLAYING = 1, WON = 2, LOST = 3 };
 
@@ -26,20 +26,20 @@ struct Game {
     std::atomic<float> myX{0}, myZ{0};
     std::atomic<int> ownedShown{1};
     // GL thread likhta hai, HUD padhta hai
-    std::atomic<int> state{START}, hpShown{100}, radiusShown{85}, botsShown{0}, weaponShown{0}, ammoShown{12};
+    std::atomic<int> state{START}, hpShown{100}, radiusShown{105}, botsShown{0}, weaponShown{0}, ammoShown{12};
 
     Soldier me{0, 0, 100};
     int weapon = PISTOL, owned = 1;  // owned: bit 0 pistol, 1 rifle, 2 shotgun
     int clip[3] = {MAG[0], 0, 0}, ammo[3] = {24, 0, 0};  // magazine aur bachi goliyan
     std::vector<Soldier> bots;
     std::vector<Shot> shots;
-    std::vector<Spot> houses{{-22, -20}, {24, -18}, {-24, 22}, {22, 24}, {0, -36}, {60, -14}, {-62, 16}, {0, -68}, {-18, 62}};
+    std::vector<Spot> houses{{-18, 12}, {18, 12}, {-88, 0}, {88, 0}, {0, -88}};
     std::vector<Rect> crates, solids;
     std::vector<Loot> loot;
-    float radius = 85, healing = 0;
+    float radius = 105, healing = 0;
     int meds = 1;
     std::vector<Prop> props;
-    std::vector<Area> areas{{BAZAAR, 0, 0}, {FOREST, 0, 60}, {ROCKS, -60, 0}, {DEPOT, 60, 0}, {LAKE, 45, 48}, {CAMP, -45, -48}};
+    std::vector<Area> areas{{BAZAAR, 0, 0}, {FOREST, 0, 72}};
     std::vector<Hit> hits;  // GL thread banata aur padhta hai
     std::minstd_rand rng{std::random_device{}()};
 
@@ -50,9 +50,10 @@ struct Game {
             float x = std::cos(a) * r, z = std::sin(a) * r;
             bool clash = false;
             for (const auto& h : houses) clash |= std::fabs(x - h.x) < 11.5f && std::fabs(z - h.z) < 8.5f;
-            if (!clash) crates.push_back({x, z, s, s, std::min(s, 1.4f)});
+            if (!clash && !inCity(x, z)) crates.push_back({x, z, s, s, std::min(s, 1.4f)});
         }
         solids.insert(solids.end(), crates.begin(), crates.end());
+        addCity(solids);
         scatter();
         fillLoot();
     }
@@ -62,25 +63,20 @@ struct Game {
         std::minstd_rand fixed(7);
         std::uniform_real_distribution<float> u(0, 1);
         auto place = [&](int type, float x, float z, float s) {
-            if (std::hypot(x, z) > PRACTICE_MAP - 2 || std::hypot(x, z) < 6 || inWall(x, z, 1.8f)) return;
+            if (std::hypot(x, z) > PRACTICE_MAP - 2 || inWall(x, z, 1.0f)) return;
+            if (inCity(x, z) && !cityClear(x, z, PROP_SOLID[type] * s)) return;
             for (const auto& h : houses)
                 if (std::fabs(x - h.x) < HOUSE_W + 1.5f && std::fabs(z - h.z) < HOUSE_D + 1.5f) return;
             props.push_back({type, x, z, s});
             addProp(solids, props.back());
         };
-        auto cluster = [&](const Area& a, int count, float spread, std::initializer_list<int> types) {
-            for (int i = 0; i < count; i++) {
-                const float r = std::sqrt(u(fixed)) * spread, t = u(fixed) * 6.283f;
-                place(types.begin()[i % types.size()], a.x + std::cos(t) * r, a.z + std::sin(t) * r, 0.8f + u(fixed) * 0.5f);
-            }
-        };
-        cluster(areas[1], 60, 26, {TREE_A, TREE_B, PINE, BUSH});
-        cluster(areas[2], 30, 20, {ROCK_BIG, ROCK_TALL, ROCK_BIG});
-        cluster(areas[3], 12, 16, {LOG, BUSH});
-        cluster(areas[5], 6, 14, {TENT, CAMPFIRE, LOG});
-        cluster(areas[4], 6, 16, {TENT, TREE_A, CAMPFIRE});
-        cluster({0, 0, 0}, 90, PRACTICE_MAP, {TREE_A, PINE, BUSH, ROCK_BIG, TREE_B});
-        cluster({0, 0, 0}, 420, PRACTICE_MAP, {GRASS, GRASS, FLOWER, GRASS, GRASS});
+        const int park[] = {TREE_A, GRASS, FLOWER, BUSH, GRASS}, jungle[] = {TREE_A, PINE, TREE_B, BUSH, GRASS, TREE_A, PINE};
+        for (int i = 0; i < 160; i++) place(park[i % 5], u(fixed) * 62 - 31, 39 + u(fixed) * 10, 0.8f + u(fixed) * 0.4f);
+        for (int i = 0; i < 300; i++) place(jungle[i % 7], u(fixed) * 150 - 75, 60 + u(fixed) * 26, 0.8f + u(fixed) * 0.4f);
+        for (int i = 0; i < 260; i++) {  // city ke bahar
+            const float t = u(fixed) * 6.283f, r = 80 + u(fixed) * 24, x = std::cos(t) * r, z = std::sin(t) * r;
+            if (!inCity(x, z)) place(i % 3 == 0 ? ROCK_BIG : i % 3 == 1 ? PINE : TREE_A, x, z, 0.8f + u(fixed) * 0.5f);
+        }
     }
 
     void fillLoot() {
@@ -88,11 +84,7 @@ struct Game {
         int n = 0;
         for (const auto& h : houses)
             for (const auto& l : HOUSE_LOOT) { loot.push_back({n % LOOT_TYPES, h.x + l.x, h.z + l.z}); n++; }
-        for (int i = 0; i < 14; i++) {
-            float a = i * 0.63f, r = 6.0f + i * 4;
-            if (!inWall(std::cos(a) * r, std::sin(a) * r, 0.5f))
-                loot.push_back({i % LOOT_TYPES, std::cos(a) * r, std::sin(a) * r});
-        }
+        for (const auto& l : CITY_LOOT) { loot.push_back({n % LOOT_TYPES, l.x, l.z}); n++; }
     }
 
     float random01() { return std::uniform_real_distribution<float>(0, 1)(rng); }
@@ -112,7 +104,7 @@ struct Game {
         shots.clear();
         bots.clear();
         fillLoot();
-        radius = 85; meds = 1; healing = 0; stance = 0; hits.clear();
+        radius = 105; meds = 1; healing = 0; stance = 0; hits.clear();
         for (int i = 0; i < 9; i++) {
             float a = i / 9.0f * 6.283f;
             while (inWall(std::cos(a) * 30, std::sin(a) * 30, 0.5f)) a += 0.05f;
@@ -263,7 +255,12 @@ struct Game {
             bool outside = std::hypot(b.x, b.z) > radius - 2;
             b.angle = outside ? std::atan2(-b.x, -b.z) : std::atan2(me.x - b.x, me.z - b.z);
             b.moving = false; b.vx = b.vz = 0;
-            if (d > 11 || outside) move(b, std::sin(b.angle) * 3.4f * dt, std::cos(b.angle) * 3.4f * dt);
+            if (d > 11 || outside) {
+                float tx = me.x, tz = me.z;
+                bridgeWaypoint(b.x, b.z, tx, tz);
+                const float go = outside ? b.angle : std::atan2(tx - b.x, tz - b.z);
+                move(b, std::sin(go) * 3.4f * dt, std::cos(go) * 3.4f * dt);
+            }
             if (d < 20 && b.cool <= 0) {
                 b.flash = 0.1f;
                 const float pitchTo = std::atan2(1.1f - PIVOT_H[0], d) + (random01() - 0.5f) * 0.12f;

@@ -117,7 +117,7 @@ def acc(j, bins, i):
     return out
 
 # ---------- ped, ghaas, patthar ----------
-def nature(name, height, budget_wood=260, budget_leaf=520):
+def nature(name, height, budget_wood=260, budget_leaf=520, leaf=None):
     j, bins = load(os.path.join(NATURE, name + '.gltf'))
     parts = []
     for p in [p for m in j['meshes'] for p in m['primitives']]:
@@ -127,6 +127,7 @@ def nature(name, height, budget_wood=260, budget_leaf=520):
         idx = acc(j, bins, p['indices'])[:, 0].astype(int).reshape(-1, 3)
         tex = {'Leaves_NormalTree': 'Leaves_NormalTree_C', 'Leaves_Pine': 'Leaf_Pine_C', 'Grass': 'Grass',
                'Leaves_TwistedTree': 'Leaves_TwistedTree_C', 'Flowers': 'Flowers', 'Leaves': 'Leaves', 'Rocks': 'Rocks_Diffuse'}.get(mat)
+        if leaf and mat.startswith('Leaves'): tex = leaf
         if mat.startswith('Bark'):
             if len(idx) > budget_wood:
                 pos, idx = fast_simplification.simplify(pos.astype(np.float32), idx, 1 - budget_wood / len(idx))
@@ -285,7 +286,7 @@ models = [old(0), old(1), old(2), old(3), old(4),
 STATIC_PROPS = len(models)
 # ped-patthar: world.h ke PropType ka order
 models += [nature('CommonTree_1', 6.5), nature('CommonTree_3', 7.5), nature('Pine_1', 7.5),
-           nature('Rock_Medium_1', 1.9), nature('Rock_Medium_2', 2.6), nature('Bush_Common', 1.1, budget_leaf=300),
+           nature('Rock_Medium_1', 1.9), nature('Rock_Medium_2', 2.6), nature('Bush_Common', 1.1, budget_leaf=300, leaf='Leaves_NormalTree_C'),
            nature('Grass_Common_Tall', 0.6, budget_leaf=120), nature('Flower_3_Group', 0.55, budget_leaf=100),
            old(22, length=2.4), old(23, height=2.2), old(24, length=1.2, axis=0)]
 
