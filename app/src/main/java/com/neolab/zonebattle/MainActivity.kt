@@ -4,7 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.opengl.GLES20
+import android.opengl.GLUtils
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -48,6 +51,7 @@ object Native {
     external fun loadModels(data: ByteArray)
     external fun newGame()
     external fun surfaceCreated()
+    external fun setTextures(ids: IntArray)
     external fun surfaceChanged(width: Int, height: Int)
     external fun drawFrame()
     external fun setMove(x: Float, z: Float)
@@ -98,7 +102,19 @@ const val SERVER_URL = "wss://mobestra-charger-server.onrender.com"
 enum class Mode { MENU, OFFLINE, CONNECTING, LOBBY, ONLINE, ENDED }
 
 class NativeRenderer(private val hud: View) : GLSurfaceView.Renderer {
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = Native.surfaceCreated()
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        Native.surfaceCreated()
+        val ids = IntArray(5)
+        GLES20.glGenTextures(5, ids, 0)
+        for (i in ids.indices) {
+            val image = hud.context.assets.open("tex/$i.jpg").use { BitmapFactory.decodeStream(it) }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[i])
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, image, 0)
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+            image.recycle()
+        }
+        Native.setTextures(ids)
+    }
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = Native.surfaceChanged(width, height)
     override fun onDrawFrame(gl: GL10?) {
         Native.drawFrame()

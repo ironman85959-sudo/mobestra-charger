@@ -23,6 +23,8 @@ std::chrono::steady_clock::time_point last;
 bool hasLast = false;
 GLint worldLoc = -1, detailLoc = -1;
 GLuint noiseTex = 0;
+GLint photoLoc = -1, wallLoc = -1;
+GLuint photos[5] = {0, 0, 0, 0, 0};  // eent, plaster, concrete, jung laga lohaa, sadak
 float aspect = 2;
 std::atomic<bool> scoped{false};
 
@@ -146,8 +148,8 @@ void buildNoise() {
 void setupGl() {
     buildCube();
     program = glCreateProgram();
-    glAttachShader(program, shader(GL_VERTEX_SHADER, "uniform mat4 m; uniform mat4 w; attribute vec3 p; attribute vec4 col; varying lowp vec4 v; varying vec2 uv; varying float f; void main(){v=col; gl_Position=m*vec4(p,1.0); vec3 q=(w*vec4(p,1.0)).xyz; uv=(q.xz+q.yy)*0.22; f=clamp((gl_Position.w-35.0)/190.0,0.0,0.85);}"));
-    glAttachShader(program, shader(GL_FRAGMENT_SHADER, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform vec4 c; uniform sampler2D t; uniform float k; varying lowp vec4 v; varying vec2 uv; varying float f; void main(){float n=texture2D(t,uv).r*0.6+texture2D(t,uv*0.11).r*0.4; vec4 b=v*c; gl_FragColor=vec4(mix(b.rgb*mix(1.0,n*2.0,k),vec3(0.64,0.69,0.72),f),b.a);}"));
+    glAttachShader(program, shader(GL_VERTEX_SHADER, "uniform mat4 m; uniform mat4 w; attribute vec3 p; attribute vec4 col; varying lowp vec4 v; varying vec2 uv; varying float f; uniform float u; void main(){v=col; gl_Position=m*vec4(p,1.0); vec3 q=(w*vec4(p,1.0)).xyz; uv=mix((q.xz+q.yy)*0.22, vec2(q.x+q.z,-q.y)*0.4, u); f=clamp((gl_Position.w-35.0)/190.0,0.0,0.85);}"));
+    glAttachShader(program, shader(GL_FRAGMENT_SHADER, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform vec4 c; uniform sampler2D t; uniform float k; uniform float h; uniform sampler2D s; varying lowp vec4 v; varying vec2 uv; varying float f; void main(){float n=texture2D(t,uv).r*0.6+texture2D(t,uv*0.11).r*0.4; vec4 b=v*c; vec3 a=mix(b.rgb*mix(1.0,n*2.0,k), texture2D(s,uv).rgb*clamp(dot(b.rgb,vec3(0.6)),0.45,1.15), h); gl_FragColor=vec4(mix(a,vec3(0.64,0.69,0.72),f),b.a);}"));
     glLinkProgram(program);
     posLoc = glGetAttribLocation(program, "p");
     colLoc = glGetAttribLocation(program, "col");
@@ -156,6 +158,10 @@ void setupGl() {
     worldLoc = glGetUniformLocation(program, "w");
     detailLoc = glGetUniformLocation(program, "k");
     buildNoise();
+    photoLoc = glGetUniformLocation(program, "h");
+    wallLoc = glGetUniformLocation(program, "u");
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "s"), 1);
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) {
@@ -176,6 +182,16 @@ void setMatrix(const Mat& world) {
     const Mat mvp = multiply(viewProjection, world);
     glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
     glUniformMatrix4fv(worldLoc, 1, GL_FALSE, world.m);
+}
+
+// photo texture chuno (-1 = koi nahi); wall = khadi satah
+void surface(int id, bool wall = false) {
+    const bool on = id >= 0 && photos[id] != 0;
+    glActiveTexture(GL_TEXTURE1);
+    if (on) glBindTexture(GL_TEXTURE_2D, photos[id]);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1f(photoLoc, on ? 1.0f : 0.0f);
+    glUniform1f(wallLoc, wall ? 1.0f : 0.0f);
 }
 
 void box(float x, float y, float z, float w, float h, float d, unsigned color, float angle = 0) {
@@ -277,7 +293,7 @@ void terrain(float px, float pz, float size, const std::vector<Area>& areas) {
         }
     for (const auto& a : areas) {
         const float len = std::hypot(a.x, a.z);
-        if (len > 1) box(a.x / 2, 0.010f, a.z / 2, 4.5f, 0.012f, len, 0x8F7D5E, std::atan2(a.x, a.z));  // raasta
+        if (len > 1) { surface(4); box(a.x / 2, 0.010f, a.z / 2, 4.5f, 0.012f, len, 0xB0B0B0, std::atan2(a.x, a.z)); surface(-1); }
         const unsigned ground = a.kind == ROCKS ? 0x8D8F86 : a.kind == FOREST ? 0x35482C : a.kind == DEPOT ? 0x9C8B6E
                               : a.kind == CAMP ? 0xB59A6A : a.kind == LAKE ? 0xD9C98F : 0xB8A17A;
         const float wide = a.kind == BAZAAR ? 22 : 34;
@@ -342,9 +358,11 @@ void house(const Spot& h, bool roof) {
     for (int i = 0; i < 4; i++)
         for (int k = 0; k < 3; k++) {
             const float x = h.x - 4.5f + i * 3, z = h.z - 3 + k * 3;
+            surface(2);
             model(FLOOR, x, -0.17f, z, 0, 1, 1, 1, 0xD9B38C);
-            if (roof) model(ROOF, x, 3.6f, z, 0, 0.84f, 1, 0.84f, 0x7A463A);
+            if (roof) { surface(3); model(ROOF, x, 3.6f, z, 0, 0.84f, 1, 0.84f, 0x7A463A); }
         }
+    surface(std::fabs(h.x) > std::fabs(h.z) ? 0 : 1, true);
     const int front[4] = {WINDOW, DOORWAY, WINDOW, WALL}, back[4] = {WALL, WINDOW, DOORWAY, WINDOW};
     for (int i = 0; i < 4; i++) {
         model(front[i], h.x - 4.5f + i * 3, 0, h.z + 4.5f, quarter, 1, 1, 1, wallTint);
@@ -355,6 +373,13 @@ void house(const Spot& h, bool roof) {
         model(piece, h.x - 6, 0, h.z - 3 + k * 3, 0, 1, 1, 1, wallTint);
         model(piece, h.x + 6, 0, h.z - 3 + k * 3, 0, 1, 1, 1, wallTint);
     }
+    surface(-1);
+    // andar ki sajawat: kaaleen, shelf, batti
+    box(h.x, 0.02f, h.z, 3.6f, 0.02f, 2.6f, 0x6E2F2A);
+    box(h.x - 5.75f, 1.5f, h.z + 1.5f, 0.25f, 0.08f, 2.2f, 0x5A4028);
+    box(h.x - 5.75f, 2.1f, h.z + 1.5f, 0.25f, 0.08f, 2.2f, 0x5A4028);
+    box(h.x + 5.8f, 2.0f, h.z - 1.0f, 0.08f, 0.9f, 1.3f, 0x2E4A5A);
+    box(h.x, 3.0f, h.z, 0.35f, 0.18f, 0.35f, 0xFFE9A8);
     model(BED, h.x - 4.9f, 0, h.z - 2.7f);
     model(CABINET, h.x + 4.2f, 0, h.z - 3.8f);
     model(TABLE, h.x + 3.9f, 0, h.z + 2.0f);
@@ -379,7 +404,8 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
     for (const auto& h : houses)
         if (std::fabs(h.x - px) < 70 && std::fabs(h.z - pz) < 70) house(h, !insideHouse(h, px, pz));
     for (const auto& c : crates)
-        if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, 4, c.d / 0.46f, 0xC48A52);
+        if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) surface(3, true), model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, 4, c.d / 0.46f, 0xC48A52);
+    surface(-1);
     for (const auto& p : props) {
         const float reach = p.type == GRASS || p.type == FLOWER ? 30 : 75;  // chhoti ghaas sirf paas me
         if (std::fabs(p.x - px) < reach && std::fabs(p.z - pz) < reach) prop(p);
@@ -451,6 +477,7 @@ void draw() {
     glEnableVertexAttribArray(posLoc);
     glBindTexture(GL_TEXTURE_2D, noiseTex);
     glUniform1f(detailLoc, 0.7f);
+    surface(-1);
     if (online) drawOnline();
     else if (game.state == START) drawShowcase();
     else drawPractice();
@@ -472,6 +499,12 @@ JNI(void, newGame)(JNIEnv*, jobject) {
     game.stance = 0; game.useMed = false;
     std::lock_guard<std::mutex> lock(shared);
     newHits.clear();
+}
+
+JNI(void, setTextures)(JNIEnv* env, jobject, jintArray ids) {
+    jint v[5] = {0, 0, 0, 0, 0};
+    env->GetIntArrayRegion(ids, 0, 5, v);
+    for (int i = 0; i < 5; i++) photos[i] = static_cast<GLuint>(v[i]);
 }
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) { setupGl(); }
