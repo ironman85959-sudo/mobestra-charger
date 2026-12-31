@@ -464,7 +464,7 @@ class MainActivity : Activity() {
         hud = Hud(this, net)
         net.skin = getPreferences(Context.MODE_PRIVATE).getInt("skin", 0).coerceIn(0, HERO_NAMES.size - 1)
         Native.setSkin(net.skin)
-        Native.setQuality(getPreferences(Context.MODE_PRIVATE).getInt("quality", 1))
+        Native.setQuality(getPreferences(Context.MODE_PRIVATE).getInt("quality2", 0))
         surface.setEGLContextClientVersion(3)
         surface.preserveEGLContextOnPause = true
         surface.setRenderer(NativeRenderer(hud))
@@ -538,9 +538,9 @@ class MainActivity : Activity() {
                 card.row(button("ROOM CODE SE JUDO", "#1C3358", "#122039") { askCode() })
                 card.row(button("PRACTICE (offline)", "#222C40", "#141B2A") { net.damages.clear(); net.kills = 0; Native.restart(); net.show(Mode.OFFLINE) })
                 val prefs = getPreferences(Context.MODE_PRIVATE)
-                val ultra = prefs.getInt("quality", 1) == 1
-                card.row(button(if (ultra) "GRAPHICS: ULTRA" else "GRAPHICS: SMOOTH", "#222C40", "#141B2A") {
-                    prefs.edit().putInt("quality", if (ultra) 0 else 1).apply()
+                val ultra = prefs.getInt("quality2", 0) == 1
+                card.row(button(if (ultra) "GRAPHICS: ULTRA (bhaari)" else "GRAPHICS: SMOOTH", "#222C40", "#141B2A") {
+                    prefs.edit().putInt("quality2", if (ultra) 0 else 1).apply()
                     Native.setQuality(if (ultra) 0 else 1)
                     render()
                 }, 250, 38)

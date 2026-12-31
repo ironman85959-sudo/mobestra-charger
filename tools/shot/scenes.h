@@ -44,6 +44,7 @@ static void portrait(const char* name, const std::vector<Look>& looks, float ex,
     save(name);
 }
 static void scenes() {
+    quality = 1;  // portrait ULTRA ke buffer use karta hai
     game.restart = true; game.update(0.01f);
     draw();  // buffers banao
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen_);

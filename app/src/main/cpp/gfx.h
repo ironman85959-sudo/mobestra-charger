@@ -200,6 +200,41 @@ void main() {
   frag = vec4(mix(col, haze, clamp(fog, 0.0, 0.92)), c.a);
 })";
 
+// SMOOTH mode: wahi uniforms, par bina shadow, bump, reflection aur post ke (3GB phone ke liye)
+const char* const LITE_FS = R"(#version 300 es
+precision mediump float;
+uniform highp vec4 c; uniform highp float usePal; uniform sampler2D noiseT, photoT, atlasT, charT; uniform float camo, k, h, u;
+uniform highp float time; uniform int mat; uniform highp vec3 eye; uniform vec3 sunDir;
+in vec3 v; in highp vec3 P; in vec3 N; in highp vec2 at; in highp float depthW; flat in int reg;
+out vec4 frag;
+void main(){
+  bool person = usePal > 0.5;
+  if (person && v.r < 0.0) discard;
+  vec4 x = person ? vec4(1.0) : texture(atlasT, at);
+  if (x.a < 0.45) discard;
+  vec3 n = normalize(N);
+  highp vec2 uv = mix((P.xz + P.yy) * 0.22, vec2(P.x + P.z, -P.y) * 0.4, u);
+  vec3 albedo = v * x.rgb;
+  if (h > 0.5) albedo = texture(photoT, uv).rgb * clamp(dot(v, vec3(0.45)), 0.35, 1.2) * 1.05;
+  else if (mat == 3) albedo = v * mix(vec3(0.7, 0.75, 0.55), vec3(1.25, 1.15, 0.75), texture(noiseT, P.xz * 0.05).r) * (0.55 + 0.9 * texture(noiseT, P.xz * 0.45).r);
+  else if (mat == 8) {
+    vec3 skinT = texture(charT, at).rgb;
+    if (reg == 0) albedo = skinT * v;
+    else if (reg == 4) albedo = v * clamp(skinT / vec3(0.50, 0.34, 0.27), 0.35, 1.7);
+    else if (camo > 0.5 && reg != 6) { float a = texture(noiseT, at * 2.3).r; albedo = v * (a > 0.56 ? 0.6 : a < 0.44 ? 1.4 : 1.0); }
+  } else if (mat == 1 && n.y < 0.5) {  // khidkiyan
+    highp vec2 f = fract(vec2((abs(n.x) > abs(n.z) ? P.z : P.x) / 3.0, P.y / 3.2));
+    float win = step(0.16, f.x) * step(f.x, 0.84) * step(0.24, f.y) * step(f.y, 0.86);
+    albedo = mix(v, vec3(0.10, 0.17, 0.24), win);
+  } else if (mat == 2 || mat == 6) albedo = v * (0.82 + 0.35 * texture(noiseT, P.xz * 0.12).r);
+  else if (k > 0.0) albedo *= mix(1.0, texture(noiseT, uv).r * 2.0, k);
+  if (mat == 4) albedo = mix(vec3(0.08, 0.27, 0.32), vec3(0.25, 0.5, 0.6), texture(noiseT, P.xz * 0.08 + time * 0.02).r);
+  vec3 ambient = mix(vec3(0.42, 0.38, 0.33), vec3(0.58, 0.66, 0.78), n.y * 0.5 + 0.5);
+  vec3 col = albedo * (ambient + vec3(0.85, 0.76, 0.6) * max(dot(n, sunDir), 0.0));
+  float fog = clamp((depthW - 30.0) * 0.014, 0.0, 0.85);
+  frag = vec4(mix(col, vec3(0.68, 0.76, 0.86), fog), c.a);
+})";
+
 // ---------- aasmaan ----------
 const char* const SCREEN_VS = R"(#version 300 es
 out vec2 uv; void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); })";

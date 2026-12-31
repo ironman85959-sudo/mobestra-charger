@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <array>
 #include <mutex>
 #include "anim_data.h"
 #include "game.h"
@@ -160,7 +161,11 @@ GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, time
 GLuint postProgram = 0, dotProgram = 0;
 gfx::Target shadowMap, mirror, scene;
 int screenW = 2, screenH = 2;
-std::atomic<int> quality{1};  // 1 = ultra, 0 = halka
+std::atomic<int> quality{0};  // 1 = ultra, 0 = smooth
+bool lite = true;             // is frame me SMOOTH (draw() tay karta hai)
+GLuint fullProgram = 0, liteProgram = 0, cubeBuffer = 0;
+std::vector<std::array<float, 4>> bounds;  // har mesh ka gola: beech x y z, naap
+float planes[6][4];                        // camera ke bahar wali cheezein mat banao
 int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0;
 int pass = 0;  // 0 asli, 1 shadow, 2 parchhai
 float raining = 0, wetness = 0;
@@ -170,12 +175,8 @@ void upload(size_t i) {
     glBufferData(GL_ARRAY_BUFFER, meshData[i].size(), meshData[i].data(), GL_STATIC_DRAW);
 }
 
-void setupGl() {
-    buildCube();
-    program = gfx::link(gfx::WORLD_VS, gfx::WORLD_FS);
-    skyProgram = gfx::link(gfx::SCREEN_VS, gfx::SKY_FS);
-    postProgram = gfx::link(gfx::SCREEN_VS, gfx::POST_FS);
-    dotProgram = gfx::link(gfx::DOT_VS, gfx::DOT_FS);
+void useShader(GLuint next) {
+    program = next;
     auto at = [](const char* name) { return glGetUniformLocation(program, name); };
     posLoc = glGetAttribLocation(program, "p"); colLoc = glGetAttribLocation(program, "col");
     nrmLoc = glGetAttribLocation(program, "nrm"); uvLoc = glGetAttribLocation(program, "tc");
@@ -186,6 +187,23 @@ void setupGl() {
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
     glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5);
+}
+
+void setupGl() {
+    buildCube();
+    fullProgram = gfx::link(gfx::WORLD_VS, gfx::WORLD_FS);
+    liteProgram = gfx::link(gfx::WORLD_VS, gfx::LITE_FS);
+    skyProgram = gfx::link(gfx::SCREEN_VS, gfx::SKY_FS);
+    postProgram = gfx::link(gfx::SCREEN_VS, gfx::POST_FS);
+    dotProgram = gfx::link(gfx::DOT_VS, gfx::DOT_FS);
+    useShader(fullProgram);
+    // dibba ek hi baar GPU par: jagah aur normal
+    std::vector<float> solid;
+    for (int i = 0; i < 30; i++)
+        solid.insert(solid.end(), {cube[i * 3], cube[i * 3 + 1], cube[i * 3 + 2], normals[i / 6][0], normals[i / 6][1], normals[i / 6][2]});
+    glGenBuffers(1, &cubeBuffer);
+    glBindBuffer(GL_ARRAY_BUFFER, cubeBuffer);
+    glBufferData(GL_ARRAY_BUFFER, solid.size() * sizeof(float), solid.data(), GL_STATIC_DRAW);
     buildNoise();
     // sky.jpg ke mipmap (environment map) Kotlin banata hai
     // code se bane mesh models ke peeche jodo (context dobara bane to na doharayein)
@@ -198,6 +216,17 @@ void setupGl() {
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) upload(i);
+    bounds.clear();
+    for (const auto& mesh : meshData) {
+        float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+        for (size_t o = 0; o + STRIDE <= mesh.size(); o += STRIDE) {
+            float p[3];
+            std::memcpy(p, &mesh[o], 12);
+            for (int k = 0; k < 3; k++) { lo[k] = std::min(lo[k], p[k]); hi[k] = std::max(hi[k], p[k]); }
+        }
+        bounds.push_back({(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2,
+                          std::hypot(std::hypot(hi[0] - lo[0], hi[1] - lo[1]), hi[2] - lo[2]) / 2});
+    }
     shadowMap = mirror = scene = gfx::Target{};  // naya context
     glEnable(GL_DEPTH_TEST);
     hasLast = false;
@@ -250,29 +279,53 @@ void surface(int id, bool wall = false) {
     glUniform1f(wallLoc, wall ? 1.0f : 0.0f);
 }
 
+void updatePlanes() {
+    const float* m = viewProjection.m;
+    for (int i = 0; i < 6; i++) {
+        const float sign = i % 2 ? -1.0f : 1.0f;
+        for (int k = 0; k < 4; k++) planes[i][k] = m[k * 4 + 3] + sign * m[k * 4 + i / 2];
+        const float l = std::sqrt(planes[i][0] * planes[i][0] + planes[i][1] * planes[i][1] + planes[i][2] * planes[i][2]);
+        for (float& v : planes[i]) v /= l > 0 ? l : 1;
+    }
+}
+
+// sirf asli pass me: gola camera ke daayre se bahar ho to chhod do
+bool hidden(float x, float y, float z, float r) {
+    if (pass != 0) return false;
+    for (const auto& p : planes)
+        if (p[0] * x + p[1] * y + p[2] * z + p[3] < -r) return true;
+    return false;
+}
+
 void cubeState() {
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
+    glBindBuffer(GL_ARRAY_BUFFER, cubeBuffer);
+    glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 24, nullptr);
+    glVertexAttribPointer(nrmLoc, 3, GL_FLOAT, GL_FALSE, 24, reinterpret_cast<const void*>(12));
     glEnableVertexAttribArray(posLoc);
+    glEnableVertexAttribArray(nrmLoc);
     glDisableVertexAttribArray(colLoc);
-    glDisableVertexAttribArray(nrmLoc);
     glDisableVertexAttribArray(uvLoc);
     glVertexAttrib4f(colLoc, 1, 1, 1, 0);
     glVertexAttrib2f(uvLoc, 4.0f / 1024, 4.0f / 1024);  // atlas ka safed hissa
 }
 
 void box(float x, float y, float z, float w, float h, float d, unsigned color, float angle = 0) {
+    if (hidden(x, y, z, std::sqrt(w * w + h * h + d * d) / 2)) return;
     setMatrix(placed(x, y, z, w, h, d, angle));
     cubeState();
     glUniform4f(colorLoc, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f, 1);
-    for (int i = 0; i < 5; i++) {
-        glVertexAttrib3fv(nrmLoc, normals[i]);
-        glDrawArrays(GL_TRIANGLES, i * 6, 6);
-    }
+    glDrawArrays(GL_TRIANGLES, 0, 30);
 }
 
 void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     if (id >= meshBuffer.size()) return;
+    if (id < bounds.size()) {
+        const float* m = world.m;
+        const auto& b = bounds[id];
+        const float grow = std::sqrt(std::max({m[0] * m[0] + m[1] * m[1] + m[2] * m[2], m[4] * m[4] + m[5] * m[5] + m[6] * m[6], m[8] * m[8] + m[9] * m[9] + m[10] * m[10]}));
+        if (hidden(m[0] * b[0] + m[4] * b[1] + m[8] * b[2] + m[12], m[1] * b[0] + m[5] * b[1] + m[9] * b[2] + m[13],
+                   m[2] * b[0] + m[6] * b[1] + m[10] * b[2] + m[14], b[3] * grow)) return;
+    }
     setMatrix(world);
     glUniform4f(colorLoc, ((tint >> 16) & 255) / 255.0f, ((tint >> 8) & 255) / 255.0f, (tint & 255) / 255.0f, 1);
     glBindBuffer(GL_ARRAY_BUFFER, meshBuffer[id]);
@@ -444,6 +497,7 @@ void zoneWall(float radius, float px, float pz) {
         const float pulse = 0.22f + 0.07f * std::sin(seconds() * 3 + i * 0.4f);
         setMatrix(placed(x, 4, z, 0.06f, 8, len, -a));
         cubeState();
+        glDisableVertexAttribArray(nrmLoc);
         glVertexAttrib3f(nrmLoc, 0, 1, 0);
         glUniform4f(colorLoc, 0.2f, 0.65f, 1.0f, pulse);
         glDrawArrays(GL_TRIANGLES, 12, 12);  // bas andar-bahar wale do face
@@ -621,6 +675,7 @@ void river() {
 // zameen, ghar, crate, ped: dono mode me ek jaisa. (px, pz) = player
 void scenery(float px, float pz, float size, const std::vector<Spot>& houses, const std::vector<Rect>& crates,
              const std::vector<Prop>& props, const std::vector<Area>& areas) {
+    updatePlanes();
     drawSky();
     glUseProgram(program);
     glUniform3f(eyeLoc, eye[0], reflecting ? 2 * WATER_Y - eye[1] : eye[1], eye[2]);
@@ -640,13 +695,14 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
     if (pass == 0) river();
     glUniform1f(detailLoc, 0.3f);
     for (const auto& h : houses)
-        if (std::fabs(h.x - px) < (pass == 1 ? 35 : 80) && std::fabs(h.z - pz) < (pass == 1 ? 35 : 80)) house(h, true);
+        if (std::fabs(h.x - px) < (pass == 1 ? 35 : lite ? 60 : 80) && std::fabs(h.z - pz) < (pass == 1 ? 35 : lite ? 60 : 80)) house(h, true);
     for (const auto& c : crates)
         if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) surface(3, true), model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, c.h / 0.51f, c.d / 0.46f, 0xF0C890);
     surface(-1);
     for (const auto& p : props) {
         if (pass && (p.type == GRASS || p.type == FLOWER)) continue;
-        const float reach = p.type == GRASS || p.type == FLOWER ? 30 : pass == 1 ? 32 : p.type <= PINE ? 90 : 75;  // chhoti ghaas sirf paas me
+        // chhoti ghaas sirf paas me; SMOOTH me door ki cheezein dhundh me
+        const float reach = p.type == GRASS || p.type == FLOWER ? (lite ? 18 : 30) : pass == 1 ? 32 : p.type <= PINE ? (lite ? 65 : 90) : (lite ? 45 : 75);
         if (std::fabs(p.x - px) < reach && std::fabs(p.z - pz) < reach) prop(p);
     }
 }
@@ -801,9 +857,35 @@ void draw() {
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screenFbo);
     // mausam: har 4 minute me ek baar baarish; ghadi se, taaki sab players ko ek jaisa dikhe
     const float cycle = clockNow >= 0 ? clockNow : std::fmod(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), 240.0);
-    raining = online || game.state != START ? std::max(0.0f, std::min({1.0f, (cycle - 170) / 12, (230 - cycle) / 12})) : 0.0f;
-    wetness = std::max(raining, cycle >= 230 ? 1 - (cycle - 230) / 10 : 0.0f);
     const bool ultra = quality.load() == 1;
+    lite = !ultra;
+    raining = ultra && (online || game.state != START) ? std::max(0.0f, std::min({1.0f, (cycle - 170) / 12, (230 - cycle) / 12})) : 0.0f;
+    wetness = ultra ? std::max(raining, cycle >= 230 ? 1 - (cycle - 230) / 10 : 0.0f) : 0.0f;
+    if (program != (ultra ? fullProgram : liteProgram)) useShader(ultra ? fullProgram : liteProgram);
+    if (!ultra) {  // ek hi pass, kam resolution, seedha screen par
+        const float scale = std::min(1.0f, 540.0f / screenH);
+        const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
+        gfx::resize(scene, w, h, true);
+        glUseProgram(program);
+        glUniform1f(timeLoc, std::fmod(seconds(), 100.0f));
+        glUniform3fv(sunLoc, 1, gfx::SUN);
+        pass = 0;
+        glBindFramebuffer(GL_FRAMEBUFFER, scene.fbo);
+        glViewport(0, 0, w, h);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glBindTexture(GL_TEXTURE_2D, noiseTex);
+        surface(-1);
+        world();
+        const GLenum unused = GL_DEPTH_ATTACHMENT;
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &unused);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, scene.fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, screenFbo);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, screenW, screenH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+        std::lock_guard<std::mutex> lock(shared);
+        screenMatrix = viewProjection;
+        return;
+    }
     const float scale = ultra ? std::min(1.0f, 900.0f / screenH) : std::min(1.0f, 600.0f / screenH);
     const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
     gfx::resize(scene, w, h, true);
