@@ -31,6 +31,15 @@ inline GLuint link(const char* vs, const char* fs) {
     glAttachShader(p, compile(GL_VERTEX_SHADER, vs));
     glAttachShader(p, compile(GL_FRAGMENT_SHADER, fs));
     glLinkProgram(p);
+    GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[2000]; glGetProgramInfoLog(p, sizeof log, nullptr, log);
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_ERROR, "gfx", "%s", log);
+#else
+        fprintf(stderr, "link: %s\n", log);
+#endif
+    }
     return p;
 }
 
@@ -203,16 +212,33 @@ void main() {
 // SMOOTH mode: wahi uniforms, par bina shadow, bump, reflection aur post ke (3GB phone ke liye)
 const char* const LITE_FS = R"(#version 300 es
 precision mediump float;
-uniform highp vec4 c; uniform highp float usePal; uniform sampler2D noiseT, photoT, atlasT, charT; uniform float camo, k, h, u;
+uniform highp vec4 c; uniform highp float usePal; uniform sampler2D noiseT, photoT, atlasT, charT, fabricT, envT; uniform float camo, k, h, u;
 uniform highp float time; uniform int mat; uniform highp vec3 eye; uniform vec3 sunDir;
 in vec3 v; in highp vec3 P; in vec3 N; in highp vec2 at; in highp float depthW; flat in int reg;
 out vec4 frag;
+// aasmaan ki tasveer hi environment map hai
+vec3 sky(vec3 d) {
+  vec2 q = vec2(atan(d.x, -d.z) * 0.15915 + 0.5, clamp(1.0 - asin(clamp(d.y, 0.0, 1.0)) * 0.63662, 0.01, 0.975));
+  return textureLod(envT, q, 2.0).rgb;
+}
+// kapde ka normal map (sirf characters par, isliye sasta)
+vec3 cloth(vec3 n, highp vec2 q) {
+  highp vec3 dp1 = dFdx(P), dp2 = dFdy(P); highp vec2 du1 = dFdx(q), du2 = dFdy(q);
+  highp vec3 a = cross(dp2, n), b = cross(n, dp1);
+  highp vec3 T = a * du1.x + b * du2.x, B = a * du1.y + b * du2.y;
+  highp float scale = max(dot(T, T), dot(B, B));
+  if (scale < 1e-14) return n;
+  highp float s = inversesqrt(scale);
+  vec3 t = texture(fabricT, q).rgb * 2.0 - 1.0;
+  return normalize(T * s * t.x * 0.7 + B * s * t.y * 0.7 + n * t.z);
+}
 void main(){
   bool person = usePal > 0.5;
   if (person && v.r < 0.0) discard;
   vec4 x = person ? vec4(1.0) : texture(atlasT, at);
   if (x.a < 0.45) discard;
   vec3 n = normalize(N);
+  float mirror = 0.0;
   highp vec2 uv = mix((P.xz + P.yy) * 0.22, vec2(P.x + P.z, -P.y) * 0.4, u);
   vec3 albedo = v * x.rgb;
   if (h > 0.5) albedo = texture(photoT, uv).rgb * clamp(dot(v, vec3(0.45)), 0.35, 1.2) * 1.05;
@@ -221,18 +247,43 @@ void main(){
     vec3 skinT = texture(charT, at).rgb;
     if (reg == 0) albedo = skinT * v;
     else if (reg == 4) albedo = v * clamp(skinT / vec3(0.50, 0.34, 0.27), 0.35, 1.7);
-    else if (camo > 0.5 && reg != 6) { float a = texture(noiseT, at * 2.3).r; albedo = v * (a > 0.56 ? 0.6 : a < 0.44 ? 1.4 : 1.0); }
+    else {
+      if (camo > 0.5 && reg != 6) { float a = texture(noiseT, at * 2.3).r; albedo = v * (a > 0.56 ? 0.6 : a < 0.44 ? 1.4 : 1.0); }
+      if (reg != 6) n = cloth(n, at * 5.0);
+    }
   } else if (mat == 1 && n.y < 0.5) {  // khidkiyan
     highp vec2 f = fract(vec2((abs(n.x) > abs(n.z) ? P.z : P.x) / 3.0, P.y / 3.2));
     float win = step(0.16, f.x) * step(f.x, 0.84) * step(0.24, f.y) * step(f.y, 0.86);
-    albedo = mix(v, vec3(0.10, 0.17, 0.24), win);
+    albedo = mix(v, vec3(0.06, 0.10, 0.15), win);
+    mirror = win * 0.4;
   } else if (mat == 2 || mat == 6) albedo = v * (0.82 + 0.35 * texture(noiseT, P.xz * 0.12).r);
   else if (k > 0.0) albedo *= mix(1.0, texture(noiseT, uv).r * 2.0, k);
-  if (mat == 4) albedo = mix(vec3(0.08, 0.27, 0.32), vec3(0.25, 0.5, 0.6), texture(noiseT, P.xz * 0.08 + time * 0.02).r);
-  vec3 ambient = mix(vec3(0.42, 0.38, 0.33), vec3(0.58, 0.66, 0.78), n.y * 0.5 + 0.5);
-  vec3 col = albedo * (ambient + vec3(0.85, 0.76, 0.6) * max(dot(n, sunDir), 0.0));
+  highp vec3 V = normalize(eye - P);
+  if (mat == 5) mirror = 0.04 + 0.35 * pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  else if (mat == 7) mirror = 0.6;
+  else if (mat == 4) {  // paani: lehrein aur aasmaan ki parchhai
+    n = normalize(vec3(-cos(P.x * 0.9 + time * 1.6) * 0.07 - cos((P.x + P.z) * 2.1 - time * 2.3) * 0.04, 1.0,
+                       -cos(P.z * 1.3 - time * 1.1) * 0.09 - cos((P.x - P.z) * 1.7 + time * 1.9) * 0.04));
+    albedo = vec3(0.05, 0.22, 0.24);
+    mirror = 0.15 + 0.75 * pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  }
+  float sun = max(dot(n, sunDir), 0.0);
+  vec3 ambient = mix(vec3(0.40, 0.36, 0.31), vec3(0.56, 0.64, 0.78), n.y * 0.5 + 0.5);
+  vec3 col = albedo * (ambient + vec3(0.92, 0.82, 0.64) * sun);
+  // halka ambient occlusion: deewar aur pair zameen ke paas gehre
+  if (abs(n.y) < 0.5 && P.y > -0.05) col *= mix(0.68, 1.0, clamp(P.y * 0.8, 0.0, 1.0));
+  if (mirror > 0.0) {
+    vec3 R = reflect(-V, n);
+    col = mix(col, sky(R), mirror) + vec3(1.0, 0.9, 0.7) * pow(max(dot(R, sunDir), 0.0), 60.0) * mirror;
+  }
+  // dhundh, aur sooraj ki taraf sunehri roshni
+  float toSun = max(dot(-V, sunDir), 0.0); toSun *= toSun * toSun;
   float fog = clamp((depthW - 30.0) * 0.014, 0.0, 0.85);
-  frag = vec4(mix(col, vec3(0.68, 0.76, 0.86), fog), c.a);
+  col = mix(col, vec3(0.68, 0.76, 0.86) + vec3(0.28, 0.14, 0.0) * toSun, fog) + vec3(0.07, 0.05, 0.02) * toSun;
+  // color grade
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);
+  col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, 1.12);
+  frag = vec4(col, c.a);
 })";
 
 // ---------- aasmaan ----------

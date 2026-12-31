@@ -317,6 +317,29 @@ void box(float x, float y, float z, float w, float h, float d, unsigned color, f
     glDrawArrays(GL_TRIANGLES, 0, 30);
 }
 
+void blob(float x, float z, float r) {
+    if (!lite || pass != 0 || hidden(x, 0.1f, z, r * 2)) return;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glUniform1f(usePalLoc, 0);
+    glUniform1f(detailLoc, 0);
+    glUniform1f(photoLoc, 0);
+    GLint material = 0;
+    glGetUniformiv(program, matLoc, &material);
+    glUniform1i(matLoc, gfx::PLAIN);
+    cubeState();
+    glVertexAttrib3f(colLoc, 1, 1, 1);
+    for (int i = 0; i < 2; i++) {  // do tirche chaukor = lagbhag gol
+        setMatrix(placed(x, 0.098f + i * 0.002f, z, r * 1.7f, 0.002f, r * 1.7f, i * 0.785f));
+        glUniform4f(colorLoc, 0, 0, 0, 0.22f);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+    }
+    glUniform1i(matLoc, material);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}
+
 void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     if (id >= meshBuffer.size()) return;
     if (id < bounds.size()) {
@@ -369,6 +392,7 @@ const float CAMO[5] = {1, 0, 1, 0, 0};
 struct Look { float x, y, z, angle; int skin, weapon; float vx, vz; unsigned marker; int stance; bool flash; int action; float progress; };
 
 void soldier(const Look& s) {
+    if (s.y < 1.5f) blob(s.x, s.z, s.stance == 2 ? 0.9f : 0.5f);
     glUniform1f(detailLoc, 0.3f);
     float palette[14 * 3] = {1, 1, 1};
     for (int i = 0; i < 13; i++) {
@@ -431,6 +455,8 @@ void soldier(const Look& s) {
 }
 
 void prop(const Prop& p) {
+    if (p.type <= PINE) blob(p.x + 0.5f, p.z - 0.6f, 1.5f * p.s);
+    else if (PROP_SOLID[p.type] > 0) blob(p.x, p.z, PROP_SOLID[p.type] * p.s * 1.2f);
     glUniform1f(detailLoc, p.type == ROCK_BIG || p.type == ROCK_TALL ? 0.5f : 0.15f);
     model(PROPS_AT + p.type, p.x, 0, p.z, p.x * 1.7f, p.s, p.s, p.s);
 }
@@ -615,6 +641,7 @@ void city(float px, float pz) {
     for (const auto& c : CITY_CARS) {
         if (std::fabs(c.x - px) > 75 || std::fabs(c.z - pz) > 75) continue;
         const float a = c.turn ? quarter : 0, sa = std::sin(a), ca = std::cos(a);
+        for (float along : {-1.2f, 1.2f}) blob(c.x + sa * along, c.z + ca * along, 1.4f);
         glUniform1i(matLoc, gfx::PAINT);
         model(carBodyId, c.x, 0, c.z, a, 1, 1, 1, paints[c.paint]);
         glUniform1i(matLoc, gfx::GLASS);
@@ -876,6 +903,7 @@ void draw() {
         glBindTexture(GL_TEXTURE_2D, noiseTex);
         surface(-1);
         world();
+        particles(viewProjection);
         const GLenum unused = GL_DEPTH_ATTACHMENT;
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &unused);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, scene.fbo);
