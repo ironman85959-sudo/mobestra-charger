@@ -206,6 +206,16 @@ void appendMeshes(const std::vector<uint8_t>& v) {
 }
 
 void splitLegs();
+std::vector<size_t> facadeId;  // har imarat ke saamaan ka mesh
+void buildFacades() {
+    int i = 0;
+    for (const auto& b : CITY_BUILDINGS) {
+        auto bytes = gfx::facade(b.w, b.d, b.h, i * 7 + b.style).bytes;
+        if (i < static_cast<int>(facadeId.size()) && facadeId[i] < meshData.size()) meshData[facadeId[i]] = std::move(bytes);
+        else { facadeId.resize(i + 1); facadeId[i] = meshData.size(); meshData.push_back(std::move(bytes)); }
+        i++;
+    }
+}
 void setupGl() {
     buildCube();
     fullProgram = gfx::link(gfx::WORLD_VS, gfx::WORLD_FS);
@@ -237,6 +247,7 @@ void setupGl() {
     meshData[PROPS_AT + BUSH] = gfx::bush(3).bytes;
     meshData[PROPS_AT + GRASS] = gfx::grassClump(9).bytes;
     splitLegs();
+    buildFacades();
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) upload(i);
@@ -712,7 +723,13 @@ void city(float px, float pz) {
     }
     // imaratein
     const unsigned walls[3] = {0xB7A18A, 0x8FA0B0, 0xC9C2B4};
+    int house = -1;
     for (const auto& b : CITY_BUILDINGS) {
+        house++;
+        if (pass != 1 && house < static_cast<int>(facadeId.size()) && std::hypot(std::max(0.0f, std::fabs(b.x - px) - b.w / 2), std::max(0.0f, std::fabs(b.z - pz) - b.d / 2)) < 34) {
+            glUniform1i(matLoc, gfx::CONCRETE);
+            model(facadeId[house], b.x, 0, b.z);
+        }
         glUniform1i(matLoc, gfx::FACADE);
         box(b.x, b.h / 2, b.z, b.w, b.h, b.d, walls[b.style]);
         if (b.h > 28) box(b.x, b.h + 3, b.z, b.w * 0.62f, 6, b.d * 0.62f, walls[(b.style + 1) % 3]);

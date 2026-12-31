@@ -418,6 +418,84 @@ inline void extrude(Mesh& m, const float (*side)[2], int count, float half, floa
         m.triangle(d, e, f, rgb);
     }
 }
+// imarat ka saamaan: dukaan, chhajja, board, darwaza, balcony, AC, paani ki tanki
+// har deewar par (u = deewar ke saath, y = oonchai, o = bahar) me dibbe
+inline void wallBox(Mesh& m, int face, float hx, float hz, float u, float y, float o, float w, float h, float t, unsigned rgb) {
+    auto at = [&](int i, float* p) {
+        const float a = u + (i & 1 ? w : -w) / 2, b = y + (i & 2 ? h : -h) / 2, c = o + (i & 4 ? t : -t) / 2;
+        const float x = face == 0 ? a : face == 1 ? -a : face == 2 ? hx + c : -(hx + c);
+        const float z = face == 0 ? hz + c : face == 1 ? -(hz + c) : face == 2 ? -a : a;
+        p[0] = x; p[1] = b; p[2] = z;
+    };
+    float p[8][3];
+    for (int i = 0; i < 8; i++) at(i, p[i]);
+    const int sides[5][4] = {{4, 5, 7, 6}, {5, 1, 3, 7}, {0, 4, 6, 2}, {6, 7, 3, 2}, {0, 1, 5, 4}};
+    for (const auto& q : sides) m.quad(p[q[0]], p[q[1]], p[q[2]], p[q[3]], rgb);
+}
+inline Mesh facade(float width, float depth, float height, int seed) {
+    Mesh m;
+    const float hx = width / 2, hz = depth / 2;
+    const unsigned awning[5] = {0xC0392B, 0x1F7A5C, 0x2456A6, 0xD98E04, 0x7D3C98};
+    const unsigned board[5] = {0x1B1F27, 0x8E1B1B, 0x0F4C5C, 0x2F2F6B, 0x3D5A1E};
+    for (int face = 0; face < 4; face++) {
+        const float len = face < 2 ? width : depth;
+        const int bays = std::max(2, static_cast<int>(len / 4.6f));
+        const float s = len / bays;
+        auto add = [&](float u, float y, float o, float w, float h, float t, unsigned rgb) { wallBox(m, face, hx, hz, u, y, o, w, h, t, rgb); };
+        for (int i = 0; i <= bays; i++) add(-len / 2 + i * s, 1.6f, 0.06f, 0.34f, 3.2f, 0.16f, 0xD6D0C4);  // khambe
+        for (int i = 0; i < bays; i++) {
+            const float c = -len / 2 + (i + 0.5f) * s;
+            const int k = (seed + face * 3 + i) % 5;
+            add(c - s * 0.26f, 1.15f, 0.04f, 1.1f, 2.3f, 0.08f, 0x4A2F1C);   // darwaza
+            add(c - s * 0.26f + 0.36f, 1.1f, 0.11f, 0.09f, 0.09f, 0.06f, 0xD4AF37);
+            add(c + s * 0.14f, 0.3f, 0.12f, s * 0.42f, 0.6f, 0.24f, 0x6B665E);  // counter
+            for (int j = 0; j < 3; j++) add(c + s * 0.14f + (j - 1) * s * 0.12f, 0.74f, 0.14f, 0.3f, 0.26f, 0.2f, awning[(k + j + 1) % 5]);  // saamaan
+            for (int j = 0; j < 6; j++) {  // dhaari wala dhalta chhajja
+                const float u0 = c + (j - 3) * s * 0.14f, u1 = u0 + s * 0.14f;
+                auto at = [&](float u, float y, float o, float* p) {
+                    p[0] = face == 0 ? u : face == 1 ? -u : face == 2 ? hx + o : -(hx + o);
+                    p[1] = y;
+                    p[2] = face == 0 ? hz + o : face == 1 ? -(hz + o) : face == 2 ? -u : u;
+                };
+                const unsigned color = j % 2 ? 0xEDE8DC : awning[k];
+                float q[6][3];
+                at(u0, 3.05f, 0.0f, q[0]); at(u1, 3.05f, 0.0f, q[1]); at(u1, 2.6f, 0.95f, q[2]);
+                at(u0, 2.6f, 0.95f, q[3]); at(u0, 2.42f, 0.95f, q[4]); at(u1, 2.42f, 0.95f, q[5]);
+                m.quad(q[3], q[2], q[1], q[0], color);
+                m.quad(q[4], q[5], q[2], q[3], color);
+            }
+            add(c, 3.92f, 0.12f, s * 0.82f, 0.72f, 0.12f, board[(k + 2) % 5]);  // naam ka board
+            add(c, 4.3f, 0.14f, s * 0.86f, 0.06f, 0.14f, 0xD4AF37);
+            const int letters = 4 + (k + i) % 3;
+            for (int j = 0; j < letters; j++) {
+                const float lx = c + (j - (letters - 1) / 2.0f) * s * 0.11f;
+                add(lx, 3.92f, 0.19f, s * 0.07f, 0.38f, 0.04f, 0xF5F1E6);
+            }
+            for (int floor = 2; floor * 3.2f < std::fmin(height - 2.5f, 23.0f); floor++) {
+                const float y = floor * 3.2f;
+                if ((i + floor + seed) % 2 == 0) {  // balcony
+                    add(c, y + 0.1f, 0.45f, 2.3f, 0.14f, 0.9f, 0xC4BEB2);
+                    add(c, y + 1.05f, 0.87f, 2.3f, 0.08f, 0.08f, 0x2C3036);
+                    for (int j = 0; j < 4; j++) add(c - 1.11f + j * 0.74f, y + 0.6f, 0.87f, 0.05f, 0.86f, 0.05f, 0x2C3036);
+                    for (float side : {-1.11f, 1.11f}) add(c + side, y + 1.05f, 0.45f, 0.06f, 0.08f, 0.84f, 0x2C3036);
+                    if ((i + floor) % 3 == 0) { add(c + 0.7f, y + 0.36f, 0.6f, 0.34f, 0.36f, 0.34f, 0x9A4F2E); add(c + 0.7f, y + 0.68f, 0.6f, 0.48f, 0.34f, 0.46f, 0x3F7A32); }  // gamla
+                } else if ((i + floor * 3 + face) % 3 == 0) {  // AC
+                    add(c + 0.5f, y + 0.55f, 0.22f, 0.95f, 0.55f, 0.42f, 0xD9DBDD);
+                    add(c + 0.5f, y + 0.55f, 0.45f, 0.72f, 0.36f, 0.04f, 0x6E747A);
+                }
+            }
+        }
+        add(-len / 2 + 0.55f, height / 2, 0.09f, 0.16f, height, 0.16f, 0x55606A);  // paani ka pipe
+        if (face > 1) add(0, height + 0.3f, -0.2f, len, 0.6f, 0.4f, 0xD8D4CC);    // chhat ki mundher
+    }
+    // chhat par paani ki tanki (oonchi imarat par upar wala hissa hota hai)
+    if (height <= 28) {
+        for (float sx : {-0.7f, 0.7f}) for (float sz : {-0.7f, 0.7f}) wallBox(m, 0, 0, 0, hx * 0.5f + sx, height + 0.7f, -hz * 0.45f + sz, 0.14f, 1.4f, 0.14f, 0x55585C);
+        wallBox(m, 0, 0, 0, hx * 0.5f, height + 2.2f, -hz * 0.45f, 1.9f, 1.6f, 1.9f, seed % 2 ? 0x22262B : 0x2D6DA8);
+        wallBox(m, 0, 0, 0, hx * 0.5f, height + 3.08f, -hz * 0.45f, 0.7f, 0.18f, 0.7f, 0x15171A);
+    }
+    return m;
+}
 inline Mesh carBody() {
     Mesh m;
     const float body[][2] = {{-2.2f, 0.34f}, {-2.22f, 0.85f}, {-2.05f, 0.98f}, {-1.35f, 1.02f}, {0.85f, 0.98f}, {1.95f, 0.82f}, {2.2f, 0.66f}, {2.2f, 0.34f}};
