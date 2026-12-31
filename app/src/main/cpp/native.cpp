@@ -389,7 +389,11 @@ void house(const Spot& h, bool roof) {
 void item(const Loot& l) {
     const float spin = seconds() * 1.5f;
     if (l.type <= SHOTGUN) model(GUN_PISTOL + l.type, l.x, 0.7f, l.z, spin);
-    else if (l.type == AMMO) model(AMMOBOX, l.x, 0.1f, l.z, spin);
+    else if (ammoGun(l.type) >= 0) {
+        // rang se pehchano: peela pistol, hara rifle, laal shotgun
+        const unsigned tint[3] = {0xFFE070, 0x80E080, 0xFF7060};
+        model(AMMOBOX, l.x, 0.1f, l.z, spin, 1, 1, 1, tint[ammoGun(l.type)]);
+    }
     else {
         box(l.x, 0.45f, l.z, 0.6f, 0.4f, 0.4f, 0xF4F4F4, spin);
         box(l.x, 0.68f, l.z, 0.36f, 0.06f, 0.12f, 0xE0243A, spin);

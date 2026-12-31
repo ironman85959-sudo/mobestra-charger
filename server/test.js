@@ -7,9 +7,12 @@ const W = require('./world');
 const { startServer, take, switchGun, inWall } = require('./server');
 
 // loot ke niyam
-const u = { hp: 40, ammo: 0, weapon: W.PISTOL, owned: 1, meds: 1 };
+const u = { hp: 40, ammo: [0, 0, 0], weapon: W.PISTOL, owned: 1, meds: 1 };
 assert(take(u, { type: W.HEALTH }) && u.meds === 2);
-assert(take(u, { type: W.AMMO }) && u.ammo === 20);
+assert(take(u, { type: W.AMMO }) && u.ammo[0] === 12 && u.ammo[1] === 0);
+assert(take(u, { type: W.AMMO_R }) && u.ammo[1] === 30 && u.ammo[0] === 12);
+assert(take(u, { type: W.AMMO_S }) && u.ammo[2] === 8);
+u.ammo[2] = W.AMMO_MAX[2]; assert(!take(u, { type: W.AMMO_S }));
 assert(take(u, { type: W.RIFLE }) && u.weapon === W.RIFLE);
 assert(take(u, { type: W.SHOTGUN }) && u.weapon === W.RIFLE && !take(u, { type: W.SHOTGUN }));
 switchGun(u); assert(u.weapon === W.SHOTGUN);

@@ -27,7 +27,7 @@ struct Game {
     std::atomic<int> state{START}, hpShown{100}, radiusShown{55}, botsShown{0}, weaponShown{0}, ammoShown{24};
 
     Soldier me{0, 0, 100};
-    int weapon = PISTOL, ammo = 24, owned = 1;  // owned: bit 0 pistol, 1 rifle, 2 shotgun
+    int weapon = PISTOL, ammo[3] = {24, 0, 0}, owned = 1;  // owned: bit 0 pistol, 1 rifle, 2 shotgun
     std::vector<Soldier> bots;
     std::vector<Shot> shots;
     std::vector<Spot> houses{{-22, -20}, {24, -18}, {-24, 22}, {22, 24}, {0, -36}, {60, -14}, {-62, 16}, {0, -68}, {-18, 62}};
@@ -82,11 +82,11 @@ struct Game {
         loot.clear();
         int n = 0;
         for (const auto& h : houses)
-            for (const auto& l : HOUSE_LOOT) { loot.push_back({n % 5, h.x + l.x, h.z + l.z}); n++; }
+            for (const auto& l : HOUSE_LOOT) { loot.push_back({n % LOOT_TYPES, h.x + l.x, h.z + l.z}); n++; }
         for (int i = 0; i < 10; i++) {
             float a = i * 0.63f, r = 6.0f + i * 4;
             if (!inWall(std::cos(a) * r, std::sin(a) * r, 0.5f))
-                loot.push_back({i % 5, std::cos(a) * r, std::sin(a) * r});
+                loot.push_back({i % LOOT_TYPES, std::cos(a) * r, std::sin(a) * r});
         }
     }
 
@@ -100,7 +100,7 @@ struct Game {
 
     void reset() {
         me = {0, 0, 100};
-        weapon = PISTOL; ammo = 24; owned = 1;
+        weapon = PISTOL; ammo[0] = 24; ammo[1] = ammo[2] = 0; owned = 1;
         shots.clear();
         bots.clear();
         fillLoot();
@@ -134,15 +134,15 @@ struct Game {
         if (l.type == HEALTH) {
             if (meds >= 3) return false;
             meds++;
-        } else if (l.type == AMMO) {
-            if (ammo >= 90) return false;
-            ammo = std::min(90, ammo + 20);
+        } else if (const int g = ammoGun(l.type); g >= 0) {
+            if (ammo[g] >= AMMO_MAX[g]) return false;
+            ammo[g] = std::min(AMMO_MAX[g], ammo[g] + AMMO_PACK[g]);
         } else {
             static const int rank[3] = {0, 2, 1};  // pistol < shotgun < rifle
             if (owned & (1 << l.type)) return false;
             owned |= 1 << l.type;
             if (rank[l.type] > rank[weapon]) weapon = l.type;
-            ammo = std::min(90, ammo + 10);
+            ammo[l.type] = std::min(AMMO_MAX[l.type], ammo[l.type] + AMMO_PACK[l.type]);
         }
         return true;
     }
@@ -152,7 +152,7 @@ struct Game {
         radiusShown = static_cast<int>(radius);
         botsShown = static_cast<int>(bots.size());
         weaponShown = weapon;
-        ammoShown = ammo;
+        ammoShown = ammo[weapon];
         ownedShown = owned;
         medsShown = meds;
         healShown = healing > 0 ? static_cast<int>((1 - healing / 3) * 100) + 1 : 0;
@@ -187,7 +187,7 @@ struct Game {
         }), loot.end());
 
         me.cool -= dt;
-        if (firing && healing <= 0 && me.cool <= 0 && ammo > 0) {
+        if (firing && healing <= 0 && me.cool <= 0 && ammo[weapon] > 0) {
             me.flash = 0.08f;
             const Weapon& w = WEAPONS[weapon];
             // halki aim madad: sirf crosshair ke paas wale dushman par
@@ -199,7 +199,7 @@ struct Game {
             }
             shoot(me, shotAngle, true, w, w.damage);
             me.cool = w.cool;
-            ammo--;
+            ammo[weapon]--;
         }
         radius = std::max(10.0f, radius - dt * 0.6f);
         if (std::hypot(me.x, me.z) > radius) me.hp -= 7 * dt;

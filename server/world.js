@@ -1,5 +1,8 @@
 // Ghar, loot aur bandookein. app/src/main/cpp/world.h se hamesha milna chahiye.
-const PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4;
+const PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO_S = 6, LOOT_TYPES = 7;
+// har bandook ki apni goliyan (AMMO = pistol wali)
+const AMMO_MAX = [60, 120, 30], AMMO_PACK = [12, 30, 8];
+const ammoGun = type => type === AMMO ? PISTOL : type === AMMO_R ? RIFLE : type === AMMO_S ? SHOTGUN : -1;
 const WEAPONS = [
   { damage: 20, cool: 0.35, life: 1.0, pellets: 1, spread: 0 },
   { damage: 18, cool: 0.15, life: 1.1, pellets: 1, spread: 0 },
@@ -58,4 +61,4 @@ cluster(-210, -130, 25, 30, [8, 5]);
 cluster(0, 0, 650, MAP, [0, 2, 5, 3, 1]);
 cluster(0, 0, 2000, MAP, [6, 6, 7, 6, 5]);
 
-module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID };
+module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, AMMO_MAX, AMMO_PACK, ammoGun, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID };

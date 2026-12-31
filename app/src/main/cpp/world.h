@@ -6,7 +6,10 @@
 struct Rect { float x, z, w, d; };
 struct Spot { float x, z; };
 struct Loot { int type; float x, z; };
-enum LootType { PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4 };
+enum LootType { PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO_S = 6, LOOT_TYPES = 7 };
+// har bandook ki apni goliyan (AMMO = pistol wali)
+const int AMMO_MAX[3] = {60, 120, 30}, AMMO_PACK[3] = {12, 30, 8};
+inline int ammoGun(int type) { return type == AMMO ? PISTOL : type == AMMO_R ? RIFLE : type == AMMO_S ? SHOTGUN : -1; }
 struct Weapon { float damage, cool, life; int pellets; float spread; };
 const Weapon WEAPONS[3] = {{20, 0.35f, 1.0f, 1, 0}, {18, 0.15f, 1.1f, 1, 0}, {12, 0.9f, 0.4f, 5, 0.09f}};
 

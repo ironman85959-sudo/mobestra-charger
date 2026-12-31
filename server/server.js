@@ -52,8 +52,8 @@ function freeSpot() {
 function makeLoot() {
   const loot = [];
   let n = 0;
-  for (const [hx, hz] of W.houses) for (const [x, z] of W.HOUSE_LOOT) loot.push({ type: n++ % 5, x: hx + x, z: hz + z });
-  for (let i = 0; i < 150; i++) loot.push({ type: i % 5, ...freeSpot() });
+  for (const [hx, hz] of W.houses) for (const [x, z] of W.HOUSE_LOOT) loot.push({ type: n++ % W.LOOT_TYPES, x: hx + x, z: hz + z });
+  for (let i = 0; i < 150; i++) loot.push({ type: i % W.LOOT_TYPES, ...freeSpot() });
   return loot;
 }
 
@@ -69,15 +69,16 @@ function take(u, item) {
   if (item.type === W.HEALTH) {
     if (u.meds >= 3) return false;
     u.meds++;
-  } else if (item.type === W.AMMO) {
-    if (u.ammo >= 90) return false;
-    u.ammo = Math.min(90, u.ammo + 20);
+  } else if (W.ammoGun(item.type) >= 0) {
+    const g = W.ammoGun(item.type);
+    if (u.ammo[g] >= W.AMMO_MAX[g]) return false;
+    u.ammo[g] = Math.min(W.AMMO_MAX[g], u.ammo[g] + W.AMMO_PACK[g]);
   } else {
     const rank = [0, 2, 1];
     if (u.owned & (1 << item.type)) return false;
     u.owned |= 1 << item.type;
     if (rank[item.type] > rank[u.weapon]) u.weapon = item.type;
-    u.ammo = Math.min(90, u.ammo + 10);
+    u.ammo[item.type] = Math.min(W.AMMO_MAX[item.type], u.ammo[item.type] + W.AMMO_PACK[item.type]);
   }
   return true;
 }
@@ -122,7 +123,7 @@ class Room {
           if (!inWall(p.x, p.z, 0.5)) { spot = p; break; }
         }
       }
-      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: 24, moving: false,
+      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: [24, 0, 0], moving: false,
         skin: ws ? ws.skin : Math.floor(Math.random() * 5), meds: 1, healing: 0, stance: 0, flash: 0 };
       if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
       this.units.push(u);
@@ -166,13 +167,13 @@ class Room {
       move(u, u.mx * k, u.mz * k);
     }
     u.angle = u.aim;
-    this.loot = this.loot.filter(item => !((item.type === W.AMMO || item.type === W.HEALTH ? dist(u, item) < 1.2 : u.pick > 0 && dist(u, item) < 2) && take(u, item)));
+    this.loot = this.loot.filter(item => !((item.type >= W.AMMO ? dist(u, item) < 1.2 : u.pick > 0 && dist(u, item) < 2) && take(u, item)));
     u.pick = Math.max(0, (u.pick || 0) - TICK);
     if (u.healing > 0) {
       u.healing -= TICK;
       if (u.healing <= 0) { u.hp = Math.min(100, u.hp + 60); u.meds--; u.healing = 0; }
     }
-    if (u.fire && u.healing <= 0 && u.cool <= 0 && u.ammo > 0) {
+    if (u.fire && u.healing <= 0 && u.cool <= 0 && u.ammo[u.weapon] > 0) {
       const weapon = W.WEAPONS[u.weapon];
       // halki aim madad: sirf crosshair ke paas wale dushman par
       let shot = u.angle, best = 35;
@@ -183,7 +184,7 @@ class Room {
       }
       this.shoot(u, shot, weapon, weapon.damage);
       u.cool = weapon.cool;
-      u.ammo--;
+      u.ammo[u.weapon]--;
     }
   }
 
@@ -250,7 +251,7 @@ class Room {
       const b = Buffer.alloc(14 + units.length * 8 + shots.length * 5 + loot.length * 5);
       let o = b.writeUInt8(4, 0);
       o = b.writeUInt16LE(Math.round(this.radius * 100), o);
-      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.ammo, me.owned, me.meds, me.healing > 0 ? Math.floor((1 - me.healing / 3) * 100) + 1 : 0, units.length]) o = b.writeUInt8(v, o);
+      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.ammo[me.weapon], me.owned, me.meds, me.healing > 0 ? Math.floor((1 - me.healing / 3) * 100) + 1 : 0, units.length]) o = b.writeUInt8(v, o);
       const at = p => { o = b.writeInt16LE(Math.round(p.x * 100), o); o = b.writeInt16LE(Math.round(p.z * 100), o); };
       for (const u of units) {
         o = b.writeUInt8(u.id, o);
