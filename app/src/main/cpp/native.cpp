@@ -12,6 +12,7 @@
 #include "anim_data.h"
 #include "game.h"
 #include "gfx.h"
+#include "city_mesh.h"
 #include "net.h"
 
 namespace {
@@ -31,7 +32,7 @@ GLint worldLoc = -1, detailLoc = -1;
 GLuint noiseTex = 0;
 GLint photoLoc = -1, wallLoc = -1;
 GLuint photos[5] = {0, 0, 0, 0, 0};  // eent, plaster, concrete, jung laga lohaa, sadak
-GLuint atlasTex = 0, skyTex = 0, skyProgram = 0, charTex = 0, fabricTex = 0;
+GLuint atlasTex = 0, skyTex = 0, skyProgram = 0, charTex = 0, fabricTex = 0, cityTex = 0;
 GLint camoLoc = -1;
 GLint nrmLoc = -1, uvLoc = -1, palLoc = -1, usePalLoc = -1;
 float camDir[3] = {0, 0, 1}, camFov = 55;
@@ -191,7 +192,7 @@ void useShader(GLuint next) {
     camoLoc = at("camo"); reflOnLoc = at("reflOn"); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
-    glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5);
+    glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5); glUniform1i(at("cityT"), 8);
 }
 
 void appendMeshes(const std::vector<uint8_t>& v) {
@@ -206,13 +207,16 @@ void appendMeshes(const std::vector<uint8_t>& v) {
 }
 
 void splitLegs();
-std::vector<size_t> facadeId;  // har imarat ke saamaan ka mesh
-void buildFacades() {
+std::vector<size_t> houseId;  // har imarat ka mesh
+void buildHouses() {
+    // CITY_BUILDINGS ke kram me: kis jagah kaisi basti
+    using namespace gfx;
+    const int looks[12] = {HOMES, FLATS, SHOPS, WORKSITE, FLATS, HOMES, FLATS, COLONY, SHOPS, HOMES, TEMPLE_LOT, HOMES};
     int i = 0;
     for (const auto& b : CITY_BUILDINGS) {
-        auto bytes = gfx::facade(b.w, b.d, b.h, i * 7 + b.style).bytes;
-        if (i < static_cast<int>(facadeId.size()) && facadeId[i] < meshData.size()) meshData[facadeId[i]] = std::move(bytes);
-        else { facadeId.resize(i + 1); facadeId[i] = meshData.size(); meshData.push_back(std::move(bytes)); }
+        auto bytes = house(b.w, b.d, b.h, looks[i % 12], i).bytes;
+        if (i < static_cast<int>(houseId.size()) && houseId[i] < meshData.size()) meshData[houseId[i]] = std::move(bytes);
+        else { houseId.resize(i + 1); houseId[i] = meshData.size(); meshData.push_back(std::move(bytes)); }
         i++;
     }
 }
@@ -247,7 +251,7 @@ void setupGl() {
     meshData[PROPS_AT + BUSH] = gfx::bush(3).bytes;
     meshData[PROPS_AT + GRASS] = gfx::grassClump(9).bytes;
     splitLegs();
-    buildFacades();
+    buildHouses();
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) upload(i);
@@ -721,26 +725,16 @@ void city(float px, float pz) {
                         box(x + s, 0.095f, z + side, 0.8f, 0.012f, 2.0f, 0xDAD8D0);
                     }
     }
-    // imaratein
-    const unsigned walls[3] = {0xB7A18A, 0x8FA0B0, 0xC9C2B4};
-    int house = -1;
+    // imaratein: photo wale mesh
+    glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_2D, cityTex); glActiveTexture(GL_TEXTURE0);
+    glUniform1i(matLoc, gfx::CITY);
+    glUniform1f(detailLoc, 0); glUniform1f(photoLoc, 0);
+    int place = 0;
     for (const auto& b : CITY_BUILDINGS) {
-        house++;
-        if (pass != 1 && house < static_cast<int>(facadeId.size()) && std::hypot(std::max(0.0f, std::fabs(b.x - px) - b.w / 2), std::max(0.0f, std::fabs(b.z - pz) - b.d / 2)) < 34) {
-            glUniform1i(matLoc, gfx::CONCRETE);
-            model(facadeId[house], b.x, 0, b.z);
-        }
-        glUniform1i(matLoc, gfx::FACADE);
-        box(b.x, b.h / 2, b.z, b.w, b.h, b.d, walls[b.style]);
-        if (b.h > 28) box(b.x, b.h + 3, b.z, b.w * 0.62f, 6, b.d * 0.62f, walls[(b.style + 1) % 3]);
-        glUniform1i(matLoc, gfx::CONCRETE);
-        box(b.x, b.h + 0.3f, b.z - b.d / 2 + 0.2f, b.w, 0.6f, 0.4f, 0xD8D4CC);
-        box(b.x, b.h + 0.3f, b.z + b.d / 2 - 0.2f, b.w, 0.6f, 0.4f, 0xD8D4CC);
-        box(b.x, 3.3f, b.z, b.w + 0.7f, 0.35f, b.d + 0.7f, 0x6A6660);  // dukaan ka chhajja
-        glUniform1i(matLoc, gfx::PAINT);
-        if (b.h > 28) { cylinder(b.x, b.h + 6, b.z, 0.18f, 8, 0x9AA0A8); box(b.x, b.h + 14.1f, b.z, 0.5f, 0.3f, 0.5f, 0xFF3030); }
-        else for (int i = 0; i < 3; i++) box(b.x - b.w * 0.25f + i * b.w * 0.24f, b.h + 0.6f, b.z + (i - 1) * 2.0f, 2, 1.2f, 1.6f, 0x9EA4AA);
+        if (place < static_cast<int>(houseId.size())) model(houseId[place], b.x, 0, b.z);
+        place++;
     }
+    glUniform1i(matLoc, gfx::PLAIN);
     // gaadiyan
     const unsigned paints[5] = {0xC8202C, 0x1E5AA8, 0xE9E9EC, 0x14161A, 0xF2A900};
     for (const auto& c : CITY_CARS) {
@@ -1226,13 +1220,14 @@ JNI(void, newGame)(JNIEnv*, jobject) {
 }
 
 JNI(void, setTextures)(JNIEnv* env, jobject, jintArray ids) {
-    jint v[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
-    env->GetIntArrayRegion(ids, 0, 9, v);
+    jint v[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    env->GetIntArrayRegion(ids, 0, 10, v);
     for (int i = 0; i < 5; i++) photos[i] = static_cast<GLuint>(v[i]);
     atlasTex = static_cast<GLuint>(v[5]);
     skyTex = static_cast<GLuint>(v[6]);
     charTex = static_cast<GLuint>(v[7]);
     fabricTex = static_cast<GLuint>(v[8]);
+    cityTex = static_cast<GLuint>(v[9]);
 }
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) { setupGl(); }

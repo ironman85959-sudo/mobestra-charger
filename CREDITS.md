@@ -13,3 +13,5 @@
 `tools/base_models.bin`: ghar ke tukde, bandook, tambu jaise purane models (Kenney, KayKit, Quaternius).
 `sh tools/shot/run.sh`: bina phone ke game ke screenshot.
 - SMG, sniper, chaaku aur scope: Quaternius Ultimate Gun Pack (tools/make_guns.py -> app/src/main/assets/guns.bin)
+
+- `app/src/main/assets/city.webp`: project owner ki di hui reference sheets se kaati gayi textures (`tools/make_city.py`).
