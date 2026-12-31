@@ -7,7 +7,7 @@
 #include <vector>
 #include "world.h"
 
-struct Soldier { float x, z, hp, angle = 0, cool = 1; bool moving = false; };
+struct Soldier { float x, z, hp, angle = 0, cool = 1; bool moving = false; float vx = 0, vz = 0; int skin = 0; };
 struct Shot { float x, z, vx, vz; bool mine; float damage, life; };
 
 enum State { START = 0, PLAYING = 1, WON = 2, LOST = 3 };
@@ -15,12 +15,14 @@ enum State { START = 0, PLAYING = 1, WON = 2, LOST = 3 };
 struct Game {
     // UI thread likhta hai, GL thread padhta hai
     std::atomic<float> moveX{0}, moveZ{0}, aim{0};
-    std::atomic<bool> firing{false}, restart{false};
+    std::atomic<bool> firing{false}, restart{false}, switchGun{false};
+    std::atomic<int> skin{0};
+    std::atomic<int> ownedShown{1};
     // GL thread likhta hai, HUD padhta hai
     std::atomic<int> state{START}, hpShown{100}, radiusShown{55}, botsShown{0}, weaponShown{0}, ammoShown{24};
 
     Soldier me{0, 0, 100};
-    int weapon = PISTOL, ammo = 24;
+    int weapon = PISTOL, ammo = 24, owned = 1;  // owned: bit 0 pistol, 1 rifle, 2 shotgun
     std::vector<Soldier> bots;
     std::vector<Shot> shots;
     std::vector<Spot> houses{{-22, -20}, {24, -18}, {-24, 22}, {22, 24}, {0, -36}};
@@ -64,7 +66,7 @@ struct Game {
 
     void reset() {
         me = {0, 0, 100};
-        weapon = PISTOL; ammo = 24;
+        weapon = PISTOL; ammo = 24; owned = 1;
         shots.clear();
         bots.clear();
         fillLoot();
@@ -73,6 +75,7 @@ struct Game {
             float a = i / 9.0f * 6.283f;
             while (inWall(std::cos(a) * 30, std::sin(a) * 30, 0.5f)) a += 0.05f;
             bots.push_back({std::cos(a) * 30, std::sin(a) * 30, 60, 0, 1 + random01()});
+            bots.back().skin = 1 + i % 4;
         }
     }
 
@@ -81,6 +84,7 @@ struct Game {
         if (std::hypot(u.x + dx, u.z) < 59 && !inWall(u.x + dx, u.z, 0.4f)) u.x += dx;
         if (std::hypot(u.x, u.z + dz) < 59 && !inWall(u.x, u.z + dz, 0.4f)) u.z += dz;
         u.moving = u.x != x || u.z != z;
+        u.vx = u.x - x; u.vz = u.z - z;
     }
 
     // goli (ya shotgun ke chharre); raaste me deewar ho to wahin rukegi
@@ -101,8 +105,9 @@ struct Game {
             ammo = std::min(90, ammo + 20);
         } else {
             static const int rank[3] = {0, 2, 1};  // pistol < shotgun < rifle
-            if (rank[l.type] <= rank[weapon]) return false;
-            weapon = l.type;
+            if (owned & (1 << l.type)) return false;
+            owned |= 1 << l.type;
+            if (rank[l.type] > rank[weapon]) weapon = l.type;
             ammo = std::min(90, ammo + 10);
         }
         return true;
@@ -114,6 +119,7 @@ struct Game {
         botsShown = static_cast<int>(bots.size());
         weaponShown = weapon;
         ammoShown = ammo;
+        ownedShown = owned;
     }
 
     void update(float dt) {
@@ -127,6 +133,9 @@ struct Game {
             move(me, mx * k, mz * k);
         }
         me.angle = aim;
+        if (switchGun.exchange(false))
+            for (int k = 1; k <= 3; k++)
+                if (owned & (1 << ((weapon + k) % 3))) { weapon = (weapon + k) % 3; break; }
         loot.erase(std::remove_if(loot.begin(), loot.end(), [&](const Loot& l) {
             return std::hypot(l.x - me.x, l.z - me.z) < 1.2f && take(l);
         }), loot.end());

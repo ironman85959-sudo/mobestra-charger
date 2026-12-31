@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -64,7 +65,14 @@ object Native {
     external fun netRadius(): Int
     external fun weapon(): Int
     external fun ammo(): Int
+    external fun owned(): Int
+    external fun setScope(on: Boolean)
+    external fun setSkin(skin: Int)
+    external fun switchGun()
 }
+
+/** native.cpp ke HEROES ka yahi order */
+val HERO_NAMES = arrayOf("HUNTER", "KNIGHT", "BARBARIAN", "MAGE", "SCOUT")
 
 /** Render par chalne wala server (server/ folder). */
 const val SERVER_URL = "wss://mobestra-charger-server.onrender.com"
@@ -87,6 +95,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
     var code = ""
     var host = false
     var players = 0
+    var skin = 0
     private var socket: WebSocket? = null
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
@@ -126,7 +135,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
             private fun ui(ws: WebSocket, block: () -> Unit) { main.post { if (ws === socket) block() } }
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(JSONObject().put("t", "join").put("mode", how).put("code", room).toString())
+                webSocket.send(JSONObject().put("t", "join").put("mode", how).put("code", room).put("skin", skin).toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) = ui(webSocket) { handle(JSONObject(text)) }
@@ -143,6 +152,8 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
                 ui(webSocket) { end(if (code == 1013) "Server full hai" else "Connection band ho gaya") }
         })
     }
+
+    fun switchGun() { socket?.send("{\"t\":\"switch\"}") }
 
     fun startMatch() { socket?.send("{\"t\":\"start\"}") }
 
@@ -189,6 +200,8 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
 }
 
 /** Match ke dauraan: joystick, FIRE, dekhne ke liye swipe, HP aur ammo. */
+val GUNS = arrayOf("PISTOL", "RIFLE", "SHOTGUN")
+
 class Hud(context: Context, private val net: Online) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
     private val bar = RectF()
@@ -201,12 +214,50 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private var moveX = 0f
     private var moveZ = 0f
     private var yaw = PI.toFloat()
+    private val mask = Path()
 
     private val unit get() = height / 10f
     private val playing get() = net.mode == Mode.ONLINE || (net.mode == Mode.OFFLINE && Native.state() == 1)
 
+    private var scope = false
+
+    // gol buttons ki jagah (x, y, radius)
+    private fun fireSpot() = floatArrayOf(width - unit * 2.3f, height - unit * 2.5f, unit * 1.15f)
+    private fun scopeSpot() = floatArrayOf(width - unit * 1.2f, height - unit * 5.0f, unit * 0.75f)
+    private fun gunSpot() = floatArrayOf(width - unit * 4.6f, height - unit * 1.4f, unit * 0.8f)
+    private fun hit(spot: FloatArray, x: Float, y: Float) = hypot(x - spot[0], y - spot[1]) < spot[2] * 1.3f
+
+    private fun setScope(on: Boolean) { scope = on; Native.setScope(on) }
+
+    private fun round(canvas: Canvas, spot: FloatArray, fill: Int, label: String) {
+        paint.style = Paint.Style.FILL
+        paint.color = fill
+        canvas.drawCircle(spot[0], spot[1], spot[2], paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = unit * 0.07f
+        paint.color = 0xCCFFFFFF.toInt()
+        canvas.drawCircle(spot[0], spot[1], spot[2], paint)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        paint.textSize = spot[2] * 0.42f
+        canvas.drawText(label, spot[0], spot[1] + paint.textSize * 0.35f, paint)
+    }
+
+    private fun chip(canvas: Canvas, cx: Float, cy: Float, half: Float, label: String) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0x99101828.toInt()
+        bar.set(cx - half, cy - unit * 0.4f, cx + half, cy + unit * 0.4f)
+        canvas.drawRoundRect(bar, unit * 0.4f, unit * 0.4f, paint)
+        paint.color = Color.WHITE
+        paint.textSize = unit * 0.42f
+        canvas.drawText(label, cx, cy + unit * 0.15f, paint)
+    }
+
     override fun onDraw(canvas: Canvas) {
-        if (net.mode != Mode.ONLINE && net.mode != Mode.OFFLINE) return
+        if (net.mode != Mode.ONLINE && net.mode != Mode.OFFLINE) {
+            if (scope) setScope(false)
+            return
+        }
         val offline = net.mode == Mode.OFFLINE
         // practice khatam: main screen par result dikhao
         if (offline && Native.state() >= 2) {
@@ -215,39 +266,71 @@ class Hud(context: Context, private val net: Online) : View(context) {
             return
         }
         val u = unit
+        val midX = width / 2f
+        val midY = height / 2f
+
+        if (scope) {  // scope: gol sheesha, bahar kaala
+            val r = height * 0.46f
+            mask.reset()
+            mask.fillType = Path.FillType.EVEN_ODD
+            mask.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+            mask.addCircle(midX, midY, r, Path.Direction.CW)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xF2000000.toInt()
+            canvas.drawPath(mask, paint)
+            paint.color = Color.BLACK
+            paint.strokeWidth = u * 0.03f
+            canvas.drawLine(midX - r, midY, midX + r, midY, paint)
+            canvas.drawLine(midX, midY - r, midX, midY + r, paint)
+            paint.color = 0xFFE3342F.toInt()
+            canvas.drawCircle(midX, midY, u * 0.08f, paint)
+        } else {  // crosshair
+            paint.color = Color.WHITE
+            paint.strokeWidth = u * 0.06f
+            for ((dx, dy) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f))
+                canvas.drawLine(midX + dx * u * 0.15f, midY + dy * u * 0.15f, midX + dx * u * 0.4f, midY + dy * u * 0.4f, paint)
+        }
+
+        // joystick
         paint.style = Paint.Style.FILL
-        paint.color = 0x55FFFFFF
+        paint.color = 0x44FFFFFF
         val cx = if (stickId >= 0) stickX else u * 2.4f
         val cy = if (stickId >= 0) stickY else height - u * 2.6f
         canvas.drawCircle(cx, cy, u * 1.5f, paint)
+        paint.color = 0xAAFFFFFF.toInt()
         canvas.drawCircle(cx + moveX * u, cy + moveZ * u, u * 0.6f, paint)
-        paint.color = if (fireId >= 0) 0xCCFF3030.toInt() else 0x88FF3030.toInt()
-        canvas.drawCircle(width - u * 2.6f, height - u * 2.6f, u * 1.1f, paint)
 
-        val hp = if (offline) Native.hp() else Native.netHp()
-        paint.color = 0x88000000.toInt()
-        bar.set(width / 2f - u * 2.5f, height - u * 0.9f, width / 2f + u * 2.5f, height - u * 0.4f)
-        canvas.drawRoundRect(bar, u * 0.2f, u * 0.2f, paint)
+        val gun = Native.weapon().coerceIn(0, 2)
+        val more = Native.owned() and (1 shl gun).inv() != 0
+        round(canvas, fireSpot(), if (fireId >= 0) 0xEEE63946.toInt() else 0xAAE63946.toInt(), "FIRE")
+        round(canvas, scopeSpot(), if (scope) 0xEEFFB703.toInt() else 0x99101828.toInt(), "SCOPE")
+        round(canvas, gunSpot(), if (more) 0xCC1D7CF2.toInt() else 0x66101828, "BADLO")
+
+        // HP aur bandook
+        val hp = (if (offline) Native.hp() else Native.netHp()).coerceIn(0, 100)
+        paint.style = Paint.Style.FILL
+        paint.color = 0xAA101828.toInt()
+        bar.set(midX - u * 2.6f, height - u * 0.75f, midX + u * 2.6f, height - u * 0.3f)
+        canvas.drawRoundRect(bar, u * 0.22f, u * 0.22f, paint)
         paint.color = if (hp > 35) 0xFF38C172.toInt() else 0xFFE3342F.toInt()
-        bar.right = bar.left + u * 5f * hp.coerceIn(0, 100) / 100f
-        canvas.drawRoundRect(bar, u * 0.2f, u * 0.2f, paint)
-
+        bar.right = bar.left + u * 5.2f * hp / 100f
+        canvas.drawRoundRect(bar, u * 0.22f, u * 0.22f, paint)
         paint.color = Color.WHITE
-        paint.setShadowLayer(4f, 0f, 2f, Color.BLACK)
-        paint.textSize = u * 0.45f
-        val gun = arrayOf("PISTOL", "RIFLE", "SHOTGUN")[Native.weapon().coerceIn(0, 2)]
-        canvas.drawText("$gun  ${Native.ammo()}", width / 2f, height - u * 1.15f, paint)
+        paint.textSize = u * 0.36f
+        canvas.drawText("HP $hp", midX, height - u * 0.4f, paint)
+        chip(canvas, midX, height - u * 1.35f, u * 2f, "${GUNS[gun]}  •  ${Native.ammo()}")
+
+        // upar: zinda, zone, bahar
         val zone = if (offline) Native.radius() else Native.netRadius()
-        val left = if (offline) "Dushman ${Native.botCount()}" else "Bache ${Native.netAlive()}"
-        canvas.drawText("Zone ${zone}m   $left", width / 2f, u * 0.8f, paint)
-        canvas.drawText("+", width / 2f, height / 2f, paint)
-        canvas.drawText("FIRE", width - u * 2.6f, height - u * 2.45f, paint)
-        canvas.drawText("✕", u * 0.7f, u * 0.8f, paint)
-        paint.clearShadowLayer()
+        val left = if (offline) "DUSHMAN ${Native.botCount()}" else "ZINDA ${Native.netAlive()}"
+        chip(canvas, midX - u * 1.9f, u * 0.7f, u * 1.7f, left)
+        chip(canvas, midX + u * 1.9f, u * 0.7f, u * 1.7f, "ZONE ${zone}m")
+        chip(canvas, u * 0.9f, u * 0.7f, u * 0.6f, "✕")
     }
 
     fun releaseAll() {
         stickId = -1; fireId = -1; lookId = -1; moveX = 0f; moveZ = 0f
+        setScope(false)
         Native.setMove(0f, 0f); Native.setFiring(false)
         net.input(0f, 0f, false, yaw)
     }
@@ -266,17 +349,22 @@ class Hud(context: Context, private val net: Online) : View(context) {
         if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
             val px = e.getX(i)
             val py = e.getY(i)
-            if (px < unit * 1.4f && py < unit * 1.4f) { quit(); return true }
-            if (px < width / 2) { stickId = e.getPointerId(i); stickX = px; stickY = py }
-            else if (hypot(px - (width - unit * 2.6f), py - (height - unit * 2.6f)) < unit * 1.6f) {
-                fireId = e.getPointerId(i)
-                if (lookId < 0) { lookId = fireId; lookX = px }
-            } else { lookId = e.getPointerId(i); lookX = px }
+            when {
+                px < unit * 1.6f && py < unit * 1.4f -> { quit(); return true }
+                hit(scopeSpot(), px, py) -> setScope(!scope)
+                hit(gunSpot(), px, py) -> if (net.mode == Mode.ONLINE) net.switchGun() else Native.switchGun()
+                px < width / 2 -> { stickId = e.getPointerId(i); stickX = px; stickY = py }
+                hit(fireSpot(), px, py) -> {
+                    fireId = e.getPointerId(i)
+                    if (lookId < 0) { lookId = fireId; lookX = px }
+                }
+                else -> { lookId = e.getPointerId(i); lookX = px }
+            }
         }
-        // ungli khiskao to camera ghoomta hai
+        // ungli khiskao to camera ghoomta hai (scope me dheere)
         val look = e.findPointerIndex(lookId)
         if (look >= 0) {
-            yaw -= (e.getX(look) - lookX) / width * 4f
+            yaw -= (e.getX(look) - lookX) / width * (if (scope) 1.4f else 4f)
             lookX = e.getX(look)
         }
         val s = e.findPointerIndex(stickId)
@@ -293,9 +381,10 @@ class Hud(context: Context, private val net: Online) : View(context) {
             if (all || id == fireId) fireId = -1
             if (all || id == lookId) lookId = -1
         }
-        // joystick ki disha camera ke hisaab se duniya me badlo
-        val worldX = -cos(yaw) * moveX - sin(yaw) * moveZ
-        val worldZ = sin(yaw) * moveX - cos(yaw) * moveZ
+        // joystick ki disha camera ke hisaab se duniya me badlo; scope me chaal dheemi
+        val speed = if (scope) 0.45f else 1f
+        val worldX = (-cos(yaw) * moveX - sin(yaw) * moveZ) * speed
+        val worldZ = (sin(yaw) * moveX - cos(yaw) * moveZ) * speed
         Native.setAim(yaw)
         Native.setMove(worldX, worldZ)
         Native.setFiring(fireId >= 0)
@@ -308,7 +397,7 @@ class MainActivity : Activity() {
     private lateinit var surface: GLSurfaceView
     private lateinit var net: Online
     private lateinit var hud: Hud
-    private lateinit var panel: LinearLayout
+    private lateinit var panel: FrameLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -319,78 +408,112 @@ class MainActivity : Activity() {
         surface = GLSurfaceView(this)
         net = Online(surface) { render() }
         hud = Hud(this, net)
+        net.skin = getPreferences(Context.MODE_PRIVATE).getInt("skin", 0).coerceIn(0, HERO_NAMES.size - 1)
+        Native.setSkin(net.skin)
         surface.setEGLContextClientVersion(2)
         surface.preserveEGLContextOnPause = true
         surface.setRenderer(NativeRenderer(hud))
-        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        panel = FrameLayout(this)
         setContentView(FrameLayout(this).apply {
             addView(surface)
             addView(hud)
-            addView(panel, FrameLayout.LayoutParams(dp(360), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+            addView(panel)
         })
         render()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun text(value: String, size: Float, color: Int = Color.WHITE) {
-        panel.addView(TextView(this).apply {
-            text = value
-            textSize = size
-            gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color)
-            setShadowLayer(6f, 0f, 3f, Color.BLACK)
-        })
+    private fun box(color: Int, color2: Int, radius: Int) = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(color, color2)
+    ).apply { setCornerRadius(dp(radius).toFloat()) }
+
+    private fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+        text = value
+        textSize = size
+        setGravity(Gravity.CENTER)
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(color)
+        setShadowLayer(6f, 0f, 3f, Color.BLACK)
     }
 
-    private fun button(label: String, color: String, action: () -> Unit) {
-        val look = GradientDrawable().apply { setColor(Color.parseColor(color)); cornerRadius = dp(14).toFloat() }
-        val params = LinearLayout.LayoutParams(dp(280), dp(48)).apply { topMargin = dp(8) }
-        panel.addView(Button(this).apply {
-            text = label
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            background = look
-            setOnClickListener { action() }
-        }, params)
+    private fun button(value: String, from: String, to: String, action: () -> Unit) = Button(this).apply {
+        text = value
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+        background = box(Color.parseColor(from), Color.parseColor(to), 12)
+        stateListAnimator = null
+        setOnClickListener { action() }
+    }
+
+    private fun LinearLayout.row(view: View, width: Int = 250, height: Int = 46) {
+        addView(view, LinearLayout.LayoutParams(dp(width), if (height > 0) dp(height) else -2).apply { topMargin = dp(8) })
+    }
+
+    private fun column() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setGravity(Gravity.CENTER)
+        setPadding(dp(16), dp(10), dp(16), dp(12))
+        background = box(0xE6101828.toInt(), 0xCC1B2440.toInt(), 18)
+    }
+
+    private fun pick(step: Int) {
+        net.skin = (net.skin + step + HERO_NAMES.size) % HERO_NAMES.size
+        Native.setSkin(net.skin)
+        getPreferences(Context.MODE_PRIVATE).edit().putInt("skin", net.skin).apply()
+        render()
+    }
+
+    private fun place(view: View, gravity: Int) {
+        panel.addView(view, FrameLayout.LayoutParams(-2, -2, gravity).apply { setMargins(dp(20), dp(8), dp(20), dp(12)) })
     }
 
     /** Mode ke hisaab se menu, lobby ya result dikhao. */
     private fun render() {
         panel.removeAllViews()
         panel.visibility = if (net.mode == Mode.ONLINE || net.mode == Mode.OFFLINE) View.GONE else View.VISIBLE
+        val card = column()
         when (net.mode) {
             Mode.MENU -> {
-                text("MOBESTRA CHARGER", 30f, Color.parseColor("#FFB703"))
-                button("QUICK MATCH", "#E63946") { net.connect("quick") }
-                button("DOSTO KE SAATH (room banao)", "#1D7CF2") { net.connect("create") }
-                button("ROOM CODE SE JUDO", "#2A9D8F") { askCode() }
-                button("PRACTICE (offline)", "#555B6E") { Native.restart(); net.show(Mode.OFFLINE) }
+                card.row(label("MOBESTRA CHARGER", 22f, Color.parseColor("#FFB703")), 250, 0)
+                card.row(button("▶  QUICK MATCH", "#E63946", "#FF7B39") { net.connect("quick") })
+                card.row(button("DOSTO KA ROOM BANAO", "#1D7CF2", "#36B3F5") { net.connect("create") })
+                card.row(button("ROOM CODE SE JUDO", "#168F80", "#34C3A6") { askCode() })
+                card.row(button("PRACTICE (offline)", "#4A5068", "#6B7390") { Native.restart(); net.show(Mode.OFFLINE) })
+                place(card, Gravity.CENTER_VERTICAL or Gravity.START)
+                // neeche daayein: character chuno
+                val chooser = LinearLayout(this).apply { setGravity(Gravity.CENTER) }
+                chooser.addView(button("◀", "#1B2440", "#33416B") { pick(-1) }, dp(52), dp(46))
+                chooser.addView(label(HERO_NAMES[net.skin], 18f), dp(150), dp(46))
+                chooser.addView(button("▶", "#33416B", "#1B2440") { pick(1) }, dp(52), dp(46))
+                place(chooser, Gravity.BOTTOM or Gravity.END)
+                return
             }
             Mode.CONNECTING -> {
-                text(net.message, 18f)
-                button("WAPAS", "#555B6E") { hud.quit() }
+                card.row(label(net.message, 16f), 320, 0)
+                card.row(button("WAPAS", "#4A5068", "#6B7390") { hud.quit() })
             }
             Mode.LOBBY -> {
                 if (net.code.isNotEmpty()) {
-                    text("ROOM CODE", 16f)
-                    text(net.code, 44f, Color.parseColor("#FFB703"))
+                    card.row(label("ROOM CODE", 13f), 250, 0)
+                    card.row(label(net.code, 38f, Color.parseColor("#FFB703")), 250, 0)
                 }
-                text(net.message, 18f)
+                card.row(label(net.message, 16f), 280, 0)
                 if (net.code.isNotEmpty()) {
-                    button("DOSTO KO BULAO", "#1D7CF2") { invite() }
-                    if (net.host) button("MATCH SHURU KARO", "#E63946") { net.startMatch() }
-                    else text("Host ke shuru karne ka wait karo", 14f)
+                    card.row(button("DOSTO KO BULAO", "#1D7CF2", "#36B3F5") { invite() })
+                    if (net.host) card.row(button("▶  MATCH SHURU KARO", "#E63946", "#FF7B39") { net.startMatch() })
+                    else card.row(label("Host ke shuru karne ka wait karo", 13f), 250, 0)
                 }
-                button("WAPAS", "#555B6E") { hud.quit() }
+                card.row(button("WAPAS", "#4A5068", "#6B7390") { hud.quit() })
             }
             Mode.ENDED -> {
-                text(net.message, 32f, Color.parseColor("#FFB703"))
-                button("MENU", "#1D7CF2") { hud.quit() }
+                card.row(label(net.message, 30f, Color.parseColor("#FFB703")), 300, 0)
+                card.row(button("MENU", "#1D7CF2", "#36B3F5") { hud.quit() })
             }
-            else -> {}
+            else -> return
         }
+        place(card, Gravity.CENTER)
     }
 
     private fun askCode() {

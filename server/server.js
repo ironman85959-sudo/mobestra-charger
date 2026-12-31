@@ -58,11 +58,19 @@ function take(u, item) {
     u.ammo = Math.min(90, u.ammo + 20);
   } else {
     const rank = [0, 2, 1];
-    if (rank[item.type] <= rank[u.weapon]) return false;
-    u.weapon = item.type;
+    if (u.owned & (1 << item.type)) return false;
+    u.owned |= 1 << item.type;
+    if (rank[item.type] > rank[u.weapon]) u.weapon = item.type;
     u.ammo = Math.min(90, u.ammo + 10);
   }
   return true;
+}
+
+function switchGun(u) {
+  for (let k = 1; k <= 3; k++) {
+    const next = (u.weapon + k) % 3;
+    if (u.owned & (1 << next)) { u.weapon = next; return; }
+  }
 }
 
 class Room {
@@ -98,7 +106,8 @@ class Room {
           if (!inWall(p.x, p.z, 0.5)) { spot = p; break; }
         }
       }
-      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, ammo: 24, moving: false };
+      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: 24, moving: false,
+        skin: ws ? ws.skin : Math.floor(Math.random() * 5) };
       if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, houses: W.houses, map: MAP }); }
       this.units.push(u);
     }
@@ -209,16 +218,16 @@ class Room {
       const units = this.units.filter(u => u.hp > 0 && dist(u, me) < VIEW);
       const shots = this.shots.filter(s => dist(s, me) < VIEW).slice(0, 255);
       const loot = this.loot.filter(l => dist(l, me) < VIEW).slice(0, 255);
-      const b = Buffer.alloc(11 + units.length * 7 + shots.length * 5 + loot.length * 5);
-      let o = b.writeUInt8(2, 0);
+      const b = Buffer.alloc(12 + units.length * 7 + shots.length * 5 + loot.length * 5);
+      let o = b.writeUInt8(3, 0);
       o = b.writeUInt16LE(Math.round(this.radius * 100), o);
-      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.ammo, units.length]) o = b.writeUInt8(v, o);
+      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.ammo, me.owned, units.length]) o = b.writeUInt8(v, o);
       const at = p => { o = b.writeInt16LE(Math.round(p.x * 100), o); o = b.writeInt16LE(Math.round(p.z * 100), o); };
       for (const u of units) {
         o = b.writeUInt8(u.id, o);
         at(u);
         o = b.writeUInt8(Math.round((u.angle / (Math.PI * 2)) * 256) & 255, o);
-        o = b.writeUInt8(u.weapon | (this.mates(u, me) ? 4 : 0) | (u.moving ? 8 : 0), o);
+        o = b.writeUInt8(u.weapon | (this.mates(u, me) ? 4 : 0) | (u.moving ? 8 : 0) | (u.skin << 4), o);
       }
       o = b.writeUInt8(shots.length, o);
       for (const s of shots) { at(s); o = b.writeUInt8(s.owner === me ? 1 : 0, o); }
@@ -248,6 +257,7 @@ function startServer(port) {
   };
 
   function join(ws, m) {
+    ws.skin = Number.isInteger(m.skin) && m.skin >= 0 && m.skin < 5 ? m.skin : 0;
     let room;
     if (m.mode === 'create') { room = new Room(newCode()); rooms.add(room); }
     else if (m.mode === 'code') {
@@ -275,6 +285,7 @@ function startServer(port) {
       if (!room) return;
       if (m.t === 'start') { if (room.code && !room.started && room.host === ws) room.start(); return; }
       const u = ws.unit;
+      if (u && m.t === 'switch') return switchGun(u);
       if (!u || m.t !== 'in') return;
       const clamp = v => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
       u.mx = clamp(m.x); u.mz = clamp(m.z); u.fire = m.f === true;
@@ -298,5 +309,5 @@ function startServer(port) {
   return server;
 }
 
-module.exports = { startServer, Room, take, inWall };
+module.exports = { startServer, Room, take, switchGun, inWall };
 if (require.main === module) startServer(process.env.PORT || 10000);

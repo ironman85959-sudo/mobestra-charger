@@ -97,11 +97,15 @@ def shade(tris, cols):
     k = 0.62 + 0.38 * np.clip(n @ LIGHT, 0, 1)
     return tris, np.clip(cols * k[:, None, None], 0, 1)
 
-def gltf_mesh(path, scale=1.0, anim=None, frac=0.0, skinned_only=False):
-    j, bins, folder = load(path); g = globals_of(j, pose(j, bins, anim, frac))
+def gltf_mesh(path, scale=1.0, anim=None, frac=0.0, only=None, upper=None):
+    j, bins, folder = load(path); values = pose(j, bins, anim, frac)
+    if upper:  # kamar se upar ka hissa doosre animation se (gun pakad ke chalna)
+        for i, v in pose(j, bins, upper, 0.5).items():
+            if j['nodes'][i].get('name') in UPPER_BONES: values[i] = v
+    g = globals_of(j, values)
     tris, cols = [], []
     for i, node in enumerate(j['nodes']):
-        if 'mesh' not in node or (skinned_only and 'skin' not in node): continue
+        if 'mesh' not in node or (only and not only(node)): continue
         for p in j['meshes'][node['mesh']]['primitives']:
             at = p['attributes']; pos = accessor(j, bins, at['POSITION']).astype(float)
             h = np.c_[pos, np.ones(len(pos))]
@@ -121,6 +125,10 @@ def gltf_mesh(path, scale=1.0, anim=None, frac=0.0, skinned_only=False):
             idx = accessor(j, bins, p['indices'])[:, 0].astype(int).reshape(-1, 3)
             tris.append(world[:, :3][idx] * scale); cols.append(col[idx])
     return shade(np.concatenate(tris), np.concatenate(cols))
+
+UPPER_BONES = {'spine', 'chest', 'head'} | {b + side for b in ['upperarm', 'lowerarm', 'wrist', 'hand', 'handslot'] for side in ['.l', '.r']}
+is_legs = lambda n: 'skin' in n and 'Leg' in n['name']
+is_torso = lambda n: ('skin' in n and 'Leg' not in n['name']) or any(k in n['name'] for k in ['Helmet', 'Hat', 'Cape'])
 
 def gun_mesh(name, scale):
     path = find(name + '.obj'); mats, cur = {}, None
@@ -146,10 +154,35 @@ def gun_mesh(name, scale):
 models = [gltf_mesh(find(n + '.glb'), 1.5) for n in ['wall', 'wall-doorway-square', 'wall-window-square', 'floor', 'roof-flat-square']]
 models += [gltf_mesh(find(n + '.gltf'), s) for n, s in [('bed_single_A', 1.0), ('chair_A', 1.1), ('table_medium', 0.9), ('cabinet_medium', 1.2), ('Box_A', 1.0)]]
 models += [gun_mesh('Pistol_1', 0.45), gun_mesh('AssaultRifle_1', 0.42), gun_mesh('Shotgun_1', 0.3), gltf_mesh(find('Box_B.gltf'), 1.2)]
-# characters: har ek ke 1 nishana + 6 daudne ke frame
-for who in ['Rogue_Hooded', 'Rogue', 'Barbarian']:
-    for anim, frac in [('1H_Ranged_Aiming', 0.5)] + [('Running_A', k / 6) for k in range(6)]:
-        models.append(gltf_mesh(find(who + '.glb'), 0.95, anim, frac, skinned_only=True))
+# har character: 19 pair ke frame (khada, aage 6, peeche 4, bayein 4, daayein 4) + 2 dhad (pistol, lambi gun)
+HEROES = ['Rogue_Hooded', 'Knight', 'Barbarian', 'Mage', 'Rogue']   # MainActivity ke naamon ka yahi order
+MOVES = [('Idle', 1), ('Running_A', 6), ('Walking_Backwards', 4), ('Running_Strafe_Left', 4), ('Running_Strafe_Right', 4)]
+HOLDS = ['1H_Ranged_Aiming', '2H_Ranged_Aiming']
+S = 0.95
+frames = [(name, k / n) for name, n in MOVES for k in range(n)]
+for who in HEROES:
+    path = find(who + '.glb')
+    for name, frac in frames:
+        models.append(gltf_mesh(path, S, name, frac, only=is_legs))
+    for hold in HOLDS:
+        models.append(gltf_mesh(path, S, 'Idle', 0, only=is_torso, upper=hold))
+
+# dhad kamar ke saath hile, aur gun haath me rahe: ye numbers header me
+j, bins, _ = load(find('Knight.glb'))
+node = {n.get('name'): i for i, n in enumerate(j['nodes'])}
+def where(bone, anim, frac, upper=None):
+    values = pose(j, bins, anim, frac)
+    if upper:
+        for i, v in pose(j, bins, upper, 0.5).items():
+            if j['nodes'][i].get('name') in UPPER_BONES: values[i] = v
+    return globals_of(j, values)(node[bone])[:3, 3] * S
+base = where('hips', 'Idle', 0)
+vec = lambda v: '{%.3ff, %.3ff, %.3ff}' % tuple(v)
+with open(os.path.join(os.path.dirname(OUT), '..', 'cpp', 'anim_data.h'), 'w') as f:
+    f.write('// tools/make_models.py ne banaya; haath se mat badlo\n#pragma once\n')
+    f.write('const int STATIC_MODELS = 14, LEG_FRAMES = %d, HERO_MODELS = %d, HEROES = %d;\n' % (len(frames), len(frames) + 2, len(HEROES)))
+    f.write('const float HIP_SHIFT[%d][3] = {%s};\n' % (len(frames), ', '.join(vec(where('hips', n, k) - base) for n, k in frames)))
+    f.write('const float HAND[2][3] = {%s};\n' % ', '.join(vec(where('handslot.r', 'Idle', 0, h)) for h in HOLDS))
 
 with open(OUT, 'wb') as f:
     f.write(struct.pack('<I', len(models)))
@@ -159,5 +192,5 @@ with open(OUT, 'wb') as f:
         rec['p'] = pos; rec['c'][:, :3] = rgb; rec['c'][:, 3] = 255
         f.write(struct.pack('<I', len(pos))); f.write(rec.tobytes())
 print(len(models), 'models,', os.path.getsize(OUT) // 1024, 'KB')
-for tris, _ in models[:16]:
+for tris, _ in models[:0]:
     a = tris.reshape(-1, 3); print(np.round(a.min(0), 1), np.round(a.max(0), 1))

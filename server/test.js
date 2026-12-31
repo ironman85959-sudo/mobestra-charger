@@ -4,14 +4,16 @@ const assert = require('assert');
 const fs = require('fs');
 const WebSocket = require('ws');
 const W = require('./world');
-const { startServer, take, inWall } = require('./server');
+const { startServer, take, switchGun, inWall } = require('./server');
 
 // loot ke niyam
-const u = { hp: 40, ammo: 0, weapon: W.PISTOL };
+const u = { hp: 40, ammo: 0, weapon: W.PISTOL, owned: 1 };
 assert(take(u, { type: W.HEALTH }) && u.hp === 90);
 assert(take(u, { type: W.AMMO }) && u.ammo === 20);
 assert(take(u, { type: W.RIFLE }) && u.weapon === W.RIFLE);
-assert(!take(u, { type: W.SHOTGUN }));
+assert(take(u, { type: W.SHOTGUN }) && u.weapon === W.RIFLE && !take(u, { type: W.SHOTGUN }));
+switchGun(u); assert(u.weapon === W.SHOTGUN);
+switchGun(u); assert(u.weapon === W.PISTOL);
 // ghar ke darwaze khule hain, andar ka loot deewar me nahi
 for (const [hx, hz] of W.houses) {
   assert(!inWall(hx - 1.5, hz + 4.5, 0.4) && !inWall(hx + 1.5, hz - 4.5, 0.4), 'darwaza band');
@@ -39,7 +41,7 @@ server.on('listening', () => {
     else if (m.t === 'welcome') squad.welcomes++;
   };
   const mateFlag = d => {
-    for (let i = 0, o = 9; i < d[8]; i++, o += 7) if (d[o + 6] & 4) squad.mates++;
+    for (let i = 0, o = 10; i < d[9]; i++, o += 7) if (d[o + 6] & 4) squad.mates++;
   };
   client({ mode: 'create' }, onSquad, mateFlag);
   client({ mode: 'code', code: 'XXXXX' }, m => { if (m.t === 'error') squad.error = m.msg; });
