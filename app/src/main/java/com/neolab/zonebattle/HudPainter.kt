@@ -24,6 +24,16 @@ class HudState {
 
 enum class Key { FIRE, SCOPE, JUMP, SIT, LIE, RELOAD, PICK, MED, GUN, EXIT }
 
+/** Player ne button kahan rakhe hain (n = screen ki oonchai ka dasvan hissa). */
+object HudLayout {
+    val dx = FloatArray(Key.values().size)
+    val dy = FloatArray(Key.values().size)
+    var scale = 1f
+}
+
+/** bandookon ke naam, apne: pistol, rifle, shotgun */
+val GUN_NAMES = arrayOf("TARA-9", "BIJLI AR", "GARAJ 12")
+
 /** "Charger" roop: gehra neela panel, bijli jaisa amber aur teal, kate hue kone. */
 class HudPainter {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
@@ -39,7 +49,7 @@ class HudPainter {
     /** button ki jagah: x, y, aadha naap */
     fun spot(key: Key, w: Float, h: Float): FloatArray {
         val n = h / 10f
-        return when (key) {
+        val s = when (key) {
             Key.FIRE -> floatArrayOf(w - n * 2.3f, h - n * 2.6f, n * 1.1f)
             Key.SCOPE -> floatArrayOf(w - n * 1.0f, h - n * 4.6f, n * 0.62f)
             Key.JUMP -> floatArrayOf(w - n * 0.8f, h - n * 1.4f, n * 0.62f)
@@ -51,6 +61,12 @@ class HudPainter {
             Key.GUN -> floatArrayOf(w / 2, h - n * 1.35f, n * 0.75f)
             Key.EXIT -> floatArrayOf(w - n * 0.7f, n * 0.7f, n * 0.45f)
         }
+        if (key != Key.EXIT) {
+            s[0] += HudLayout.dx[key.ordinal] * n
+            s[1] += HudLayout.dy[key.ordinal] * n
+            if (key != Key.GUN) s[2] *= HudLayout.scale
+        }
+        return s
     }
 
     fun hits(key: Key, w: Float, h: Float, x: Float, y: Float): Boolean {
@@ -233,24 +249,26 @@ class HudPainter {
         fill(red); c.drawRect(med[0] - u * 0.1f, med[1] - u * 0.34f, med[0] + u * 0.1f, med[1] + u * 0.2f, paint)
         c.drawRect(med[0] - u * 0.27f, med[1] - u * 0.17f, med[0] + u * 0.27f, med[1] + u * 0.03f, paint)
         text(c, "x${s.meds}", med[0], med[1] + u * 0.4f, 0.26f)
-        if (s.heal > 0) { plate(c, midX, h - u * 2.6f, u * 1.8f, u * 0.3f); text(c, "ILAAJ ${s.heal - 1}%", midX, h - u * 2.6f, 0.34f, teal) }
+        if (s.heal > 0) { plate(c, midX, h - u * 3.1f, u * 1.8f, u * 0.3f); text(c, "ILAAJ ${s.heal - 1}%", midX, h - u * 3.1f, 0.34f, teal) }
 
         // bandook ka patta: tasveer, magazine / bachi goliyan, kaunsi bandookein hain
         val gun = spot(Key.GUN, w, h)
         plate(c, gun[0], gun[1], u * 2.3f, u * 0.6f)
-        gunShape(c, s.gun, midX - u * 1.0f, gun[1])
+        gunShape(c, s.gun, gun[0] - u * 1.0f, gun[1])
         if (s.reload > 0) {
-            text(c, "RELOAD", midX + u * 0.9f, gun[1] - u * 0.12f, 0.36f, amber)
-            fill(0x55FFFFFF); c.drawRect(midX + u * 0.2f, gun[1] + u * 0.2f, midX + u * 1.6f, gun[1] + u * 0.3f, paint)
-            fill(amber); c.drawRect(midX + u * 0.2f, gun[1] + u * 0.2f, midX + u * (0.2f + 1.4f * s.reload / 100), gun[1] + u * 0.3f, paint)
+            text(c, "RELOAD", gun[0] + u * 0.9f, gun[1] - u * 0.12f, 0.36f, amber)
+            fill(0x55FFFFFF); c.drawRect(gun[0] + u * 0.2f, gun[1] + u * 0.2f, gun[0] + u * 1.6f, gun[1] + u * 0.3f, paint)
+            fill(amber); c.drawRect(gun[0] + u * 0.2f, gun[1] + u * 0.2f, gun[0] + u * (0.2f + 1.4f * s.reload / 100), gun[1] + u * 0.3f, paint)
         } else {
-            text(c, "${s.clip}", midX + u * 0.55f, gun[1] - u * 0.05f, 0.7f, if (s.clip == 0) red else white)
-            text(c, "/ ${s.reserve}", midX + u * 1.45f, gun[1] + u * 0.05f, 0.34f, 0xFF9FB0C8.toInt())
+            text(c, "${s.clip}", gun[0] + u * 0.55f, gun[1] - u * 0.05f, 0.7f, if (s.clip == 0) red else white)
+            text(c, "/ ${s.reserve}", gun[0] + u * 1.45f, gun[1] + u * 0.05f, 0.34f, 0xFF9FB0C8.toInt())
         }
         for (i in 0..2) if (s.owned and (1 shl i) != 0) {
             fill(if (i == s.gun) amber else 0xFF6F809A.toInt())
-            c.drawRect(midX - u * 2.0f + i * u * 0.35f, gun[1] - u * 0.48f, midX - u * 1.75f + i * u * 0.35f, gun[1] - u * 0.38f, paint)
+            c.drawRect(gun[0] - u * 2.0f + i * u * 0.35f, gun[1] - u * 0.48f, gun[0] - u * 1.75f + i * u * 0.35f, gun[1] - u * 0.38f, paint)
         }
+
+        text(c, GUN_NAMES[s.gun], gun[0], gun[1] - u * 0.86f, 0.3f, amber)
 
         // HP: das charge cell
         val cells = (s.hp.coerceIn(0, 100) + 9) / 10

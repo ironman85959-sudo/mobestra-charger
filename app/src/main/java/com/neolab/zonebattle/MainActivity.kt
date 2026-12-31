@@ -102,7 +102,7 @@ val HERO_NAMES = arrayOf("SIPAHI", "COMMANDO", "SHIKARI", "RIDER", "PILOT")
 /** Render par chalne wala server (server/ folder). */
 const val SERVER_URL = "wss://mobestra-charger-server.onrender.com"
 
-enum class Mode { MENU, OFFLINE, CONNECTING, LOBBY, ONLINE, ENDED }
+enum class Mode { MENU, OFFLINE, CONNECTING, LOBBY, ONLINE, ENDED, SETTINGS, HUD_EDIT }
 
 class NativeRenderer(private val hud: View) : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -271,6 +271,12 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
 
 /** Match ke dauraan: chhoona yahan, drawing HudPainter me. */
 class Hud(context: Context, private val net: Online) : View(context) {
+    private val sounds = Sounds(context)
+    private var heardGun = -1
+    private var heardClip = 0
+    private var heardReload = 0
+    private var heardOwned = 0
+    private var heardMark = 0L
     private val painter = HudPainter()
     private val state = HudState()
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
@@ -366,10 +372,21 @@ class Hud(context: Context, private val net: Online) : View(context) {
         state.stickY = stickY
         state.moveX = moveX
         state.moveZ = moveZ
+        hear()
         painter.draw(canvas, width.toFloat(), height.toFloat(), state)
     }
 
+    /** goli kam hui = fire; reload shuru, nayi bandook aur nishane par goli ki bhi awaaz */
+    private fun hear() {
+        if (heardGun == state.gun && state.clip < heardClip) sounds.shot(state.gun)
+        if (state.reload > 0 && heardReload == 0) sounds.reload()
+        if (heardGun >= 0 && state.owned and heardOwned.inv() != 0) sounds.pickup()
+        if (markAt > heardMark) { heardMark = markAt; sounds.hit() }
+        heardGun = state.gun; heardClip = state.clip; heardReload = state.reload; heardOwned = state.owned
+    }
+
     fun releaseAll() {
+        heardGun = -1
         stickId = -1; fireId = -1; lookId = -1; moveX = 0f; moveZ = 0f
         setScope(false)
         setStance(0)
@@ -416,8 +433,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
         // ungli khiskao to camera ghoomta hai, upar-neeche bhi (scope me dheere)
         val look = e.findPointerIndex(lookId)
         if (look >= 0) {
-            yaw -= (e.getX(look) - lookX) / width * (if (scope) 1.4f else 4f)
-            net.pitch = (net.pitch - (e.getY(look) - lookY) / height * (if (scope) 0.6f else 1.6f)).coerceIn(-0.6f, 0.5f)
+            val feel = (if (scope) Settings.scope else Settings.look) / 100f
+            yaw -= (e.getX(look) - lookX) / width * (if (scope) 1.4f else 4f) * feel
+            net.pitch = (net.pitch - (e.getY(look) - lookY) / height * (if (scope) 0.6f else 1.6f) * feel).coerceIn(-0.6f, 0.5f)
             lookX = e.getX(look)
             lookY = e.getY(look)
         }
@@ -459,6 +477,7 @@ class MainActivity : Activity() {
         Native.loadModels(assets.open("models.bin").use { it.readBytes() })
         Native.newGame()
         Native.setAim(PI.toFloat(), -0.04f)
+        Settings.load(this)
         surface = GLSurfaceView(this)
         net = Online(surface) { render() }
         hud = Hud(this, net)
@@ -506,6 +525,23 @@ class MainActivity : Activity() {
         addView(view, LinearLayout.LayoutParams(dp(width), if (height > 0) dp(height) else -2).apply { topMargin = dp(8) })
     }
 
+    private fun slider(card: LinearLayout, name: String, low: Int, high: Int, now: Int, change: (Int) -> Unit) {
+        val title = label("$name: $now%", 13f)
+        card.row(title, 300, 0)
+        card.row(android.widget.SeekBar(this).apply {
+            max = high - low
+            progress = now - low
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: android.widget.SeekBar, value: Int, fromUser: Boolean) {
+                    title.text = "$name: ${value + low}%"
+                    change(value + low)
+                }
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar) {}
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar) {}
+            })
+        }, 300, 30)
+    }
+
     private fun column() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setGravity(Gravity.CENTER)
@@ -544,7 +580,9 @@ class MainActivity : Activity() {
                     Native.setQuality(if (ultra) 0 else 1)
                     render()
                 }, 250, 38)
-                place(card, Gravity.CENTER_VERTICAL or Gravity.START)
+                card.row(button("SETTINGS (HUD, sensitivity)", "#222C40", "#141B2A") { net.show(Mode.SETTINGS) }, 250, 38)
+                // chhoti screen par menu scroll ho jaaye
+                place(android.widget.ScrollView(this).apply { addView(card) }, Gravity.CENTER_VERTICAL or Gravity.START)
                 // neeche daayein: character chuno
                 val chooser = LinearLayout(this).apply { setGravity(Gravity.CENTER) }
                 chooser.addView(button("◀", "#1B2440", "#33416B") { pick(-1) }, dp(52), dp(46))
@@ -573,6 +611,26 @@ class MainActivity : Activity() {
             Mode.ENDED -> {
                 card.row(label(net.message, 30f, Color.parseColor("#FFB020")), 300, 0)
                 card.row(button("MENU", "#0F7F72", "#0A4A52") { hud.quit() })
+            }
+            Mode.SETTINGS -> {
+                card.row(label("SETTINGS", 20f, Color.parseColor("#FFB020")), 300, 0)
+                slider(card, "Camera sensitivity", 30, 250, Settings.look) { Settings.look = it }
+                slider(card, "Scope sensitivity", 30, 250, Settings.scope) { Settings.scope = it }
+                slider(card, "Button ka naap", 70, 140, Settings.size) { Settings.size = it; HudLayout.scale = it / 100f }
+                slider(card, "Awaaz", 0, 100, Settings.volume) { Settings.volume = it }
+                card.row(button("HUD ADJUST KARO", "#0F7F72", "#0A4A52") { net.show(Mode.HUD_EDIT) }, 300, 40)
+                card.row(button("SAVE", "#E89A10", "#A85F00") { Settings.save(this); net.show(Mode.MENU) }, 300, 40)
+                place(android.widget.ScrollView(this).apply { addView(card) }, Gravity.CENTER)
+                return
+            }
+            Mode.HUD_EDIT -> {
+                val editor = HudEditor(this)
+                panel.addView(editor, FrameLayout.LayoutParams(-1, -1))
+                val bar = LinearLayout(this)
+                bar.addView(button("SAVE", "#E89A10", "#A85F00") { Settings.save(this); net.show(Mode.SETTINGS) }, dp(110), dp(42))
+                bar.addView(button("RESET", "#222C40", "#141B2A") { HudLayout.dx.fill(0f); HudLayout.dy.fill(0f); editor.invalidate() }, dp(110), dp(42))
+                place(bar, Gravity.CENTER)
+                return
             }
             else -> return
         }
