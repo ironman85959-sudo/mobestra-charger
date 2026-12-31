@@ -314,24 +314,24 @@ void main(){
     if (d < 70.0) {  // SSAO: paas ki cheezein kone me roshni rokti hain
       float occ = 0.0, turn = rand(uv * 917.0) * 6.283;
       float reach = clamp(38.0 / d, 3.0, 36.0);
-      for (int i = 0; i < 6; i++) {
-        float a = turn + float(i) * 1.047, r = reach * (0.3 + 0.7 * fract(float(i) * 0.618));
+      for (int i = 0; i < 4; i++) {
+        float a = turn + float(i) * 1.571, r = reach * (0.3 + 0.7 * fract(float(i) * 0.618));
         vec2 o = vec2(cos(a), sin(a)) * r * texel;
         float a1 = d - depth(uv + o), a2 = d - depth(uv - o);
         // dono taraf ka ausat: dhalaan par jhootha andhera nahi
         float mid = (a1 + a2) * 0.5;
         occ += smoothstep(0.02, 0.35, mid) * (1.0 - smoothstep(0.8, 2.0, mid));
       }
-      col *= 1.0 - occ / 6.0 * 0.62 * (1.0 - smoothstep(40.0, 70.0, d));
+      col *= 1.0 - occ / 4.0 * 0.62 * (1.0 - smoothstep(40.0, 70.0, d));
     }
     if (sunSeen > 0.0) {  // volumetric: sooraj se kirnein
-      vec2 step_ = (sunAt - uv) / 28.0, q = uv + step_ * rand(uv * 311.0 + time);
+      vec2 step_ = (sunAt - uv) / 12.0, q = uv + step_ * rand(uv * 311.0 + time);
       float light = 0.0, fade = 1.0;
-      for (int i = 0; i < 28; i++) {
+      for (int i = 0; i < 12; i++) {
         if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) light += step(0.99999, texture(depthT, q).r) * fade;
-        q += step_; fade *= 0.955;
+        q += step_; fade *= 0.9;
       }
-      col += vec3(1.0, 0.82, 0.55) * light / 28.0 * 0.55 * sunSeen * (1.0 - smoothstep(0.1, 1.1, distance(uv, sunAt)));
+      col += vec3(1.0, 0.82, 0.55) * light / 12.0 * 0.55 * sunSeen * (1.0 - smoothstep(0.1, 1.1, distance(uv, sunAt)));
     }
     vec3 blur = (texture(colorT, uv + texel * vec2(3, 2)).rgb + texture(colorT, uv + texel * vec2(-3, 2)).rgb
                + texture(colorT, uv + texel * vec2(3, -2)).rgb + texture(colorT, uv + texel * vec2(-3, -2)).rgb) * 0.25;
@@ -470,6 +470,119 @@ inline Mesh mountains() {
             auto tint = [](const float* p, const float* q) { const float y = (p[1] + q[1]) / 2; return y > 0.17f ? 0xE6ECF2u : y > 0.1f ? 0x6F6A62u : y > 0.05f ? 0x55624Au : 0x46593Au; };
             m.triangle(a, c, b, tint(a, c)); m.triangle(a, d, c, tint(a, d));
         }
+    return m;
+}
+
+// ---------- ped, jhaadi, ghaas: code se bane, kam triangle aur asli jaisa roop ----------
+struct Rand { uint32_t s; float operator()() { s = s * 1664525u + 1013904223u; return (s >> 8) / 16777216.0f; } };
+// atlas ke khane (col, row) ka uv wala vertex
+inline void leafVertex(Mesh& m, const float* p, unsigned rgb, const float* n, int col, int row, float u, float v) {
+    m.vertex(p[0], p[1], p[2], rgb, n);
+    const uint16_t t[2] = {static_cast<uint16_t>((col + 0.004f + u * 0.992f) / 4 * 65535), static_cast<uint16_t>((row + 0.004f + v * 0.992f) / 4 * 65535)};
+    memcpy(&m.bytes[m.bytes.size() - 4], t, 4);
+}
+inline unsigned shade(unsigned rgb, float k) {
+    unsigned out = 0;
+    for (int shift = 16; shift >= 0; shift -= 8) out |= static_cast<unsigned>(std::fmin(255.0f, ((rgb >> shift) & 255) * k)) << shift;
+    return out;
+}
+// patton ka ek chaukor: beech, do disha (a, b), roshni ke liye normal
+inline void card(Mesh& m, const float* c, const float* a, const float* b, const float* n, unsigned rgb, int col) {
+    float p[4][3];
+    for (int k = 0; k < 3; k++) { p[0][k] = c[k] - a[k] - b[k]; p[1][k] = c[k] + a[k] - b[k]; p[2][k] = c[k] + a[k] + b[k]; p[3][k] = c[k] - a[k] + b[k]; }
+    const float uv[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+    for (int i : {0, 1, 2, 0, 2, 3}) leafVertex(m, p[i], rgb, n, col, 0, uv[i][0], uv[i][1]);
+}
+// patli hoti tehni (a se b tak), chhaal ke saath
+inline void limb(Mesh& m, const float* a, const float* b, float ra, float rb) {
+    const int sides = 7;
+    for (int i = 0; i < sides; i++) {
+        float p[4][3], n[4][3];
+        const float turn[2] = {i * 6.2831853f / sides, (i + 1) * 6.2831853f / sides};
+        for (int k = 0; k < 4; k++) {
+            const float t = turn[k == 1 || k == 2], r = k < 2 ? ra : rb;
+            const float* at = k < 2 ? a : b;
+            n[k][0] = std::cos(t); n[k][1] = 0; n[k][2] = std::sin(t);
+            p[k][0] = at[0] + n[k][0] * r; p[k][1] = at[1]; p[k][2] = at[2] + n[k][2] * r;
+        }
+        const float uv[4][2] = {{i / 7.0f, 1}, {(i + 1) / 7.0f, 1}, {(i + 1) / 7.0f, 0}, {i / 7.0f, 0}};
+        for (int k : {0, 1, 2, 0, 2, 3}) leafVertex(m, p[k], 0x8C928C, n[k], 0, 2, uv[k][0], uv[k][1]);
+    }
+}
+// ghana chhatar: gole ke andar bikhre patte; neeche aur andar gehre
+inline void crown(Mesh& m, Rand& r, const float* mid, float wide, float tall, int cards, float size, unsigned green) {
+    for (int i = 0; i < cards; i++) {
+        float d[3];
+        float l;
+        do { d[0] = r() * 2 - 1; d[1] = r() * 2 - 1; d[2] = r() * 2 - 1; l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); } while (l > 1 || l < 0.2f);
+        const float c[3] = {mid[0] + d[0] * wide, mid[1] + d[1] * tall, mid[2] + d[2] * wide};
+        const float yaw = r() * 6.283f, tilt = (r() - 0.5f) * 1.6f, s = size * (0.75f + r() * 0.5f);
+        const float a[3] = {std::cos(yaw) * s, 0, std::sin(yaw) * s};
+        const float b[3] = {-std::sin(yaw) * std::sin(tilt) * s, std::cos(tilt) * s, std::cos(yaw) * std::sin(tilt) * s};
+        float n[3] = {d[0] / l, d[1] / l * 0.6f + 0.4f, d[2] / l};
+        const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        for (float& k : n) k /= nl;
+        card(m, c, a, b, n, shade(green, 0.55f + 0.4f * (d[1] + 1) / 2 + 0.25f * l + (r() - 0.5f) * 0.25f), 1);
+    }
+}
+inline Mesh broadTree(uint32_t seed, float height, float wide, unsigned green) {
+    Mesh m;
+    Rand r{seed};
+    const float base[3] = {0, 0, 0}, flare[3] = {0, height * 0.06f, 0}, fork[3] = {(r() - 0.5f) * 0.3f, height * 0.42f, (r() - 0.5f) * 0.3f};
+    limb(m, base, flare, 0.42f, 0.27f);
+    limb(m, flare, fork, 0.27f, 0.2f);
+    for (int i = 0; i < 4; i++) {
+        const float a = i * 1.571f + r(), out = wide * (0.45f + r() * 0.3f);
+        const float end[3] = {std::cos(a) * out, height * (0.62f + r() * 0.14f), std::sin(a) * out};
+        limb(m, fork, end, 0.14f, 0.05f);
+        crown(m, r, end, wide * 0.55f, height * 0.13f, 26, 0.62f, green);
+    }
+    const float top[3] = {0, height * 0.8f, 0};
+    limb(m, fork, top, 0.18f, 0.05f);
+    crown(m, r, top, wide * 0.75f, height * 0.19f, 55, 0.68f, green);
+    return m;
+}
+inline Mesh pineTree(uint32_t seed, float height) {
+    Mesh m;
+    Rand r{seed};
+    const float base[3] = {0, 0, 0}, top[3] = {0, height * 0.94f, 0};
+    limb(m, base, top, 0.28f, 0.03f);
+    const int tiers = 11;
+    for (int t = 0; t < tiers; t++) {
+        const float f = static_cast<float>(t) / (tiers - 1), y = height * (0.24f + 0.7f * f), reach = 2.1f * (1 - f) + 0.35f;
+        for (int i = 0; i < 7; i++) {
+            const float a = i * 0.8976f + t * 0.5f + r() * 0.3f, ca = std::cos(a), sa = std::sin(a);
+            const float c[3] = {ca * reach * 0.5f, y - reach * 0.12f, sa * reach * 0.5f};
+            const float along[3] = {ca * reach * 0.55f, -reach * 0.22f, sa * reach * 0.55f}, side[3] = {-sa * reach * 0.34f, 0, ca * reach * 0.34f};
+            const float n[3] = {ca * 0.5f, 0.86f, sa * 0.5f};
+            // chaukor ka lamba kinara tehni ke saath
+            card(m, c, side, along, n, shade(0xC8E0B0, 0.7f + 0.4f * f + r() * 0.2f), 2);
+        }
+    }
+    const float tip[3] = {0, height * 0.95f, 0}, a[3] = {0.25f, 0, 0}, b[3] = {0, 0.4f, 0}, n[3] = {0, 1, 0};
+    card(m, tip, a, b, n, 0xD8F0C0, 2);
+    return m;
+}
+inline Mesh bush(uint32_t seed) {
+    Mesh m;
+    Rand r{seed};
+    const float mid[3] = {0, 0.5f, 0};
+    crown(m, r, mid, 0.75f, 0.42f, 42, 0.28f, 0xE8F0C0);
+    return m;
+}
+inline Mesh grassClump(uint32_t seed) {
+    Mesh m;
+    Rand r{seed};
+    const float n[3] = {0, 1, 0};
+    for (int i = 0; i < 22; i++) {
+        const float a = r() * 6.283f, d = std::sqrt(r()) * 0.55f, turn = r() * 6.283f, h = 0.22f + r() * 0.4f, lean = (r() - 0.5f) * 0.3f;
+        const float x = std::cos(a) * d, z = std::sin(a) * d, wx = std::cos(turn) * 0.028f, wz = std::sin(turn) * 0.028f;
+        const float left[3] = {x - wx, 0, z - wz}, right[3] = {x + wx, 0, z + wz}, tip[3] = {x - wz * lean * 30, h, z + wx * lean * 30};
+        const unsigned tone = r() > 0.8f ? 0xA8A04C : 0x7C9C3C;
+        m.vertex(left[0], left[1], left[2], shade(tone, 0.55f), n);
+        m.vertex(right[0], right[1], right[2], shade(tone, 0.55f), n);
+        m.vertex(tip[0], tip[1], tip[2], shade(tone, 1.3f), n);
+    }
     return m;
 }
 }  // namespace gfx

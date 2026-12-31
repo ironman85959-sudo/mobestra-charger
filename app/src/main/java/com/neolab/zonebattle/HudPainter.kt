@@ -14,6 +14,7 @@ import kotlin.math.sin
 /** HUD jo kuch dikhata hai. Painter sirf isse padhta hai. */
 class HudState {
     var hp = 100; var gun = 0; var clip = 12; var reserve = 36; var reload = 0
+    var locked = false
     var slots = (1 shl 16) or (6 shl 24); var cur = 2; var near = -1
     var meds = 1; var heal = 0; var left = 0; var kills = 0; var zone = 85
     var scope = false; var stance = 0; var firing = false; var outside = false; var hurt = false
@@ -242,6 +243,9 @@ class HudPainter {
             for ((dx, dy) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f))
                 c.drawLine(midX + dx * u * 0.14f, midY + dy * u * 0.14f, midX + dx * u * 0.36f, midY + dy * u * 0.36f, paint)
             fill(white); c.drawCircle(midX, midY, u * 0.035f, paint)
+        }
+        if (s.locked) {  // aim lock laga
+            line(red, 0.06f); c.drawCircle(midX, midY, u * 0.42f, paint)
         }
         if (s.marker > 0) {
             line(if (s.marker == 2) red else white, 0.08f)

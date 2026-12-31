@@ -20,11 +20,12 @@ object Settings {
     var scope = 100
     var size = 100      // button ka naap
     var volume = 80
+    var aimLock = true
 
     fun load(context: Context) {
         val p = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         look = p.getInt("look", 100); scope = p.getInt("scope", 100)
-        size = p.getInt("size", 100); volume = p.getInt("volume", 80)
+        size = p.getInt("size", 100); volume = p.getInt("volume", 80); aimLock = p.getBoolean("aimLock", true)
         HudLayout.scale = size / 100f
         for (key in Key.values()) {
             HudLayout.dx[key.ordinal] = p.getFloat("x_${key.name}", 0f)
@@ -34,6 +35,7 @@ object Settings {
 
     fun save(context: Context) {
         val e = context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+        e.putBoolean("aimLock", aimLock)
         e.putInt("look", look).putInt("scope", scope).putInt("size", size).putInt("volume", volume)
         for (key in Key.values()) {
             e.putFloat("x_${key.name}", HudLayout.dx[key.ordinal])

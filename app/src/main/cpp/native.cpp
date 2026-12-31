@@ -42,6 +42,7 @@ std::atomic<bool> scoped{false};
 // online: ye sab sirf GL thread chhoota hai, neeche ke atomic HUD padhta hai
 std::atomic<bool> online{false};
 Snapshot prevSnap, snap;
+float snapGap = 0.1f;
 std::vector<Rect> netCrates;
 std::vector<Spot> netHouses;
 float mapRadius = 150;
@@ -228,6 +229,12 @@ void setupGl() {
         for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains()}) meshData.push_back(m.bytes);
     }
     carBodyId = loaded; carGlassId = loaded + 1; wheelId = loaded + 2; mountainId = loaded + 3;
+    // purane ped-ghaas ki jagah code se bane
+    meshData[PROPS_AT + TREE_A] = gfx::broadTree(11, 6.5f, 2.6f, 0xD8E8B8).bytes;
+    meshData[PROPS_AT + TREE_B] = gfx::broadTree(29, 7.8f, 2.2f, 0xF0E8A8).bytes;
+    meshData[PROPS_AT + PINE] = gfx::pineTree(5, 8.0f).bytes;
+    meshData[PROPS_AT + BUSH] = gfx::bush(3).bytes;
+    meshData[PROPS_AT + GRASS] = gfx::grassClump(9).bytes;
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) upload(i);
@@ -725,6 +732,8 @@ void river() {
 }
 
 // zameen, ghar, crate, ped: dono mode me ek jaisa. (px, pz) = player
+void meadow(float px, float pz, float size, const std::vector<Spot>& houses);
+
 void scenery(float px, float pz, float size, const std::vector<Spot>& houses, const std::vector<Rect>& crates,
              const std::vector<Prop>& props, const std::vector<Area>& areas) {
     updatePlanes();
@@ -751,12 +760,30 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
     for (const auto& c : crates)
         if (std::fabs(c.x - px) < 60 && std::fabs(c.z - pz) < 60) surface(3, true), model(CRATE, c.x, 0, c.z, 0, c.w / 0.46f, c.h / 0.51f, c.d / 0.46f, 0xF0C890);
     surface(-1);
+    glUniform1f(detailLoc, 0.1f);
+    meadow(px, pz, size, houses);
     for (const auto& p : props) {
         if (pass && (p.type == GRASS || p.type == FLOWER)) continue;
         // chhoti ghaas sirf paas me; SMOOTH me door ki cheezein dhundh me
         const float reach = p.type == GRASS || p.type == FLOWER ? (lite ? 18 : 30) : pass == 1 ? 32 : p.type <= PINE ? (lite ? 65 : 90) : (lite ? 45 : 75);
         if (std::fabs(p.x - px) < reach && std::fabs(p.z - pz) < reach) prop(p);
     }
+}
+
+// khiladi ke paas khuli zameen par ghaas (jagah tay hai, isliye hilti nahi)
+void meadow(float px, float pz, float size, const std::vector<Spot>& houses) {
+    if (pass == 1) return;
+    const float step = 3.2f, reach = lite ? 17 : 22;
+    for (float gx = std::floor((px - reach) / step); gx * step <= px + reach; gx++)
+        for (float gz = std::floor((pz - reach) / step); gz * step <= pz + reach; gz++) {
+            const float n = std::sin(gx * 127.1f + gz * 311.7f) * 43758.5453f, j = n - std::floor(n);
+            const float x = gx * step + j * 2.4f, z = gz * step + (j * 7 - std::floor(j * 7)) * 2.4f;
+            if (inCity(x, z) || std::hypot(x, z) > size / 2 - 3 || std::hypot(x - px, z - pz) > reach) continue;
+            bool built = false;
+            for (const auto& h : houses) built |= std::fabs(x - h.x) < HOUSE_W + 1 && std::fabs(z - h.z) < HOUSE_D + 1;
+            const float s = 0.7f + j * 0.7f;
+            if (!built) model(PROPS_AT + GRASS, x, 0, z, j * 6.283f, s, s, s);
+        }
 }
 
 bool indoors(const std::vector<Spot>& houses, float x, float z) {
@@ -773,20 +800,89 @@ std::vector<Rect> houseWalls(const std::vector<Spot>& houses, float x, float z) 
     return out;
 }
 
+// ---------- aim lock: fire ya scope ke waqt paas ke dushman par nishana chipke ----------
+std::atomic<int> lockOk{0};
+std::atomic<float> lockYaw{0}, lockPitch{0};
+
+void findLock() {
+    lockOk = 0;
+    if (!online && game.state != PLAYING) return;
+    static std::vector<Rect> city;
+    if (city.empty()) addCity(city);
+    float px = game.me.x, pz = game.me.z, py = jumpHeight(game.me.jump), range = 0;
+    int stance = game.me.stance, weapon = game.bag.weapon();
+    struct Foe { float x, y, z; int stance; };
+    std::vector<Foe> foes;
+    if (online) {
+        for (const auto& u : snap.units) {
+            if (u.id == snap.me) { px = u.x; pz = u.z; py = u.y; stance = u.stance; }
+            else if (!u.mate && u.action != DEAD) foes.push_back({u.x, u.y, u.z, u.stance});
+        }
+        weapon = netWeapon;
+    } else {
+        for (const auto& b : game.bots)
+            if (b.hp > 0) foes.push_back({b.x, jumpHeight(b.jump), b.z, b.stance});
+    }
+    if (weapon == G_KNIFE) return;
+    range = WEAPONS[weapon].range;
+    std::vector<Rect> near = houseWalls(online ? netHouses : game.houses, px, pz);
+    const std::vector<Rect>& crates = online ? netCrates : game.crates;
+    near.insert(near.end(), crates.begin(), crates.end());
+    near.insert(near.end(), city.begin(), city.end());
+    const float yaw = game.aim, pitch = game.pitch;
+    const Ray ray = aimRay(px, py, pz, yaw, pitch, stance);
+    float best = 0.2f;  // itne ghere (radian) ke andar wala hi pakdo
+    for (const auto& f : foes) {
+        const float dx = f.x - ray.x, dz = f.z - ray.z, flat = std::hypot(dx, dz);
+        const float ty = f.y + HEAD_H[f.stance] * 0.72f;  // seena
+        if (flat < 0.8f || flat > range) continue;
+        const float turn = std::remainder(std::atan2(dx, dz) - yaw, 6.2831853f), lift = std::atan2(ty - ray.y, flat);
+        const float off = std::hypot(turn, (lift - pitch) * 0.6f);
+        if (off >= best || clearPath(near, ray.x, ray.y, ray.z, f.x, ty, f.z) < 0.97f) continue;
+        best = off;
+        lockYaw = yaw + turn; lockPitch = lift; lockOk = 1;
+    }
+}
+
+// apni jagah server ka intezaar kiye bina aage badhao, phir server ki taraf dheere kheencho
+void predict(float& x, float& z, int stance, const std::vector<Rect>& walls) {
+    static float px = 0, pz = 0;
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
+    last = now;
+    const float pace[3] = {8 * SPEED[0], 8 * SPEED[1], 8 * SPEED[2]};
+    px += game.moveX * pace[stance] * dt; pz += game.moveZ * pace[stance] * dt;
+    const float pull = 1 - std::exp(-7 * dt);
+    px += (x - px) * pull; pz += (z - pz) * pull;
+    bool stuck = std::hypot(x - px, z - pz) > 4;
+    for (const auto& w : walls) stuck |= std::fabs(px - w.x) < w.w / 2 + 0.3f && std::fabs(pz - w.z) < w.d / 2 + 0.3f;
+    if (stuck) { px = x; pz = z; }
+    x = px; z = pz;
+}
+
 void drawOnline() {
     const float age = std::chrono::duration<float>(std::chrono::steady_clock::now() - snapAt).count();
-    const float t = std::min(1.0f, age / 0.1f);  // server 10 snapshot har second bhejta hai
+    const float t = std::min(1.2f, age / snapGap);  // snapshot ke beech ka asli antar napa hua
     float px = 0, pz = 0, py = 0;
     int stance = 0;
     for (const auto& u : snap.units)
         if (u.id == snap.me) { NetUnit m = between(prevSnap, u, t); px = m.x; pz = m.z; py = m.y; stance = u.stance; }
+    std::vector<Rect> walls = houseWalls(netHouses, px, pz);
+    walls.insert(walls.end(), netCrates.begin(), netCrates.end());
+    static std::vector<Rect> city;
+    if (city.empty()) addCity(city);
+    for (const auto& w : city)
+        if (std::fabs(w.x - px) < w.w && std::fabs(w.z - pz) < w.d) walls.push_back(w);
+    if (netHp > 0) predict(px, pz, stance, walls);
     setCamera(px, py, pz, game.aim, game.pitch, stance, indoors(netHouses, px, pz), houseWalls(netHouses, px, pz));
     scenery(px, pz, mapRadius * 2 + 20, netHouses, netCrates, netProps, netAreas);
     for (const auto& l : snap.loot) item(l);
     for (const auto& u : snap.units) {
         const bool mine = u.id == snap.me;
         if (mine && scoped) continue;
-        const NetUnit n = between(prevSnap, u, t);
+        NetUnit n = between(prevSnap, u, t);
+        if (mine) { n.x = px; n.z = pz; }
         float vx = 0, vz = 0;
         if (u.moving)
             for (const auto& p : prevSnap.units)
@@ -843,6 +939,7 @@ void world() {
     if (online) drawOnline();
     else if (game.state == START) drawShowcase();
     else drawPractice();
+    if (pass == 0) findLock();
 }
 
 Mat orthoLight(float cx, float cz) {
@@ -911,11 +1008,21 @@ void draw() {
     const float cycle = clockNow >= 0 ? clockNow : std::fmod(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), 240.0);
     const bool ultra = quality.load() == 1;
     lite = !ultra;
+    static auto before = std::chrono::steady_clock::now(), changedAt = before;
+    static float average = 0.03f, sharp = 1;
+    const auto moment = std::chrono::steady_clock::now();
+    average += (std::min(0.1f, std::chrono::duration<float>(moment - before).count()) - average) * 0.05f;
+    before = moment;
+    if (moment - changedAt > std::chrono::seconds(2)) {
+        const float want = average > 0.036f ? sharp - 0.1f : average < 0.022f ? sharp + 0.1f : sharp;
+        sharp = std::max(0.6f, std::min(1.0f, want));
+        changedAt = moment;
+    }
     raining = ultra && (online || game.state != START) ? std::max(0.0f, std::min({1.0f, (cycle - 170) / 12, (230 - cycle) / 12})) : 0.0f;
     wetness = ultra ? std::max(raining, cycle >= 230 ? 1 - (cycle - 230) / 10 : 0.0f) : 0.0f;
     if (program != (ultra ? fullProgram : liteProgram)) useShader(ultra ? fullProgram : liteProgram);
     if (!ultra) {  // ek hi pass, kam resolution, seedha screen par
-        const float scale = std::min(1.0f, 540.0f / screenH);
+        const float scale = std::min(1.0f, 540.0f * sharp / screenH);
         const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
         gfx::resize(scene, w, h, true);
         glUseProgram(program);
@@ -939,11 +1046,11 @@ void draw() {
         screenMatrix = viewProjection;
         return;
     }
-    const float scale = ultra ? std::min(1.0f, 900.0f / screenH) : std::min(1.0f, 600.0f / screenH);
+    const float scale = std::min(1.0f, 720.0f * sharp / screenH);
     const int w = std::max(2, static_cast<int>(screenW * scale)), h = std::max(2, static_cast<int>(screenH * scale));
     gfx::resize(scene, w, h, true);
-    gfx::resize(mirror, w / 2, h / 2, true);
-    gfx::resize(shadowMap, ultra ? 1536 : 16, ultra ? 1536 : 16, false, true);
+    gfx::resize(mirror, w / 3, h / 3, true);
+    gfx::resize(shadowMap, 1024, 1024, false, true);
     glUseProgram(program);
     glUniform1f(timeLoc, seconds());
     glUniform1f(rainLoc, raining);
@@ -969,13 +1076,16 @@ void draw() {
     };
     // camera pehle tay karo (setCamera world() ke andar hota hai), isliye pichle frame ki aankh se shadow
     static float focusX = 0, focusZ = 0;
-    const Mat light = orthoLight(focusX, focusZ);
+    static Mat light;
+    static unsigned frame = 0;
+    const bool redraw = frame++ % 2 == 0;  // parchhai har doosre frame
+    if (redraw) light = orthoLight(focusX, focusZ);
     glUseProgram(program);
     glUniformMatrix4fv(lightLoc, 1, GL_FALSE, light.m);
     glUniform1f(shadowOnLoc, 0);
     glUniform1f(reflOnLoc, 0);
     unbind();
-    if (ultra) {
+    if (redraw) {
         lightOverride = &light;
         run(1, shadowMap, -100);
         lightOverride = nullptr;
@@ -1079,6 +1189,14 @@ JNI(jint, reloading)(JNIEnv*, jobject) { return online ? netReload.load() : game
 JNI(void, setFiring)(JNIEnv*, jobject, jboolean on) { game.firing = on; }
 JNI(void, setScope)(JNIEnv*, jobject, jboolean on) { scoped = on; }
 JNI(void, setSkin)(JNIEnv*, jobject, jint skin) { game.skin = skin; }
+// {pakda?, yaw, pitch}
+JNI(jfloatArray, lock)(JNIEnv* env, jobject) {
+    const jfloat v[3] = {static_cast<float>(lockOk.load()), lockYaw.load(), lockPitch.load()};
+    jfloatArray out = env->NewFloatArray(3);
+    env->SetFloatArrayRegion(out, 0, 3, v);
+    return out;
+}
+
 JNI(void, selectSlot)(JNIEnv*, jobject, jint slot) { game.wantSlot = slot; }
 JNI(void, restart)(JNIEnv*, jobject) { game.restart = true; game.state = PLAYING; }
 JNI(jint, state)(JNIEnv*, jobject) { return game.state; }
@@ -1130,7 +1248,10 @@ JNI(void, snapshot)(JNIEnv* env, jobject, jbyteArray data) {
     if (!parseSnapshot(v.data(), v.size(), next)) return;
     prevSnap = std::move(snap);
     snap = std::move(next);
-    snapAt = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const float gap = std::chrono::duration<float>(now - snapAt).count();
+    if (gap < 0.5f) snapGap += (std::max(0.07f, gap) - snapGap) * 0.15f;
+    snapAt = now;
     netHp = snap.hp; netAlive = snap.alive; netRadius = static_cast<int>(snap.radius);
     netWeapon = snap.weapon; netAmmo = snap.ammo; netReserve = snap.reserve; netSlots = snap.slots; netCur = snap.cur;
     int found = -1;

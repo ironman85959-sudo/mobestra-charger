@@ -89,6 +89,7 @@ object Native {
     external fun setSkin(skin: Int)
     external fun setQuality(level: Int)
     external fun selectSlot(slot: Int)
+    external fun lock(): FloatArray
 }
 
 class Place(val name: String, val x: Float, val z: Float)
@@ -364,6 +365,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
         state.left = if (offline) Native.botCount() else Native.netAlive()
         state.kills = net.kills
         state.zone = if (offline) Native.radius() else Native.netRadius()
+        state.locked = aimLock()
         state.scope = scope
         state.stance = net.stance
         state.firing = fireId >= 0
@@ -464,6 +466,25 @@ class Hud(context: Context, private val net: Online) : View(context) {
             if (all || id == fireId) fireId = -1
             if (all || id == lookId) lookId = -1
         }
+        push()
+        return true
+    }
+
+    /** fire ya scope ke waqt nishana dushman ki taraf kheencho; ungli tez ghumao to chhoot jaata hai */
+    private fun aimLock(): Boolean {
+        if (!Settings.aimLock || (fireId < 0 && !scope)) return false
+        val found = Native.lock()
+        if (found[0] < 0.5f) return false
+        var turn = (found[1] - yaw) % (2 * PI.toFloat())
+        if (turn > PI) turn -= 2 * PI.toFloat()
+        if (turn < -PI) turn += 2 * PI.toFloat()
+        yaw += turn * 0.3f
+        net.pitch = (net.pitch + (found[2] - net.pitch) * 0.3f).coerceIn(-0.6f, 0.5f)
+        push()
+        return true
+    }
+
+    private fun push() {
         // joystick ki disha camera ke hisaab se duniya me badlo; scope me chaal dheemi
         val speed = if (scope) 0.45f else 1f
         val worldX = (-cos(yaw) * moveX - sin(yaw) * moveZ) * speed
@@ -472,7 +493,6 @@ class Hud(context: Context, private val net: Online) : View(context) {
         Native.setMove(worldX, worldZ)
         Native.setFiring(fireId >= 0)
         net.input(worldX, worldZ, fireId >= 0, yaw)
-        return true
     }
 }
 
@@ -630,6 +650,9 @@ class MainActivity : Activity() {
                 slider(card, "Scope sensitivity", 30, 250, Settings.scope) { Settings.scope = it }
                 slider(card, "Button ka naap", 70, 140, Settings.size) { Settings.size = it; HudLayout.scale = it / 100f }
                 slider(card, "Awaaz", 0, 100, Settings.volume) { Settings.volume = it }
+                card.row(button(if (Settings.aimLock) "AIM LOCK: ON" else "AIM LOCK: OFF", "#8A1F33", "#541020") {
+                    Settings.aimLock = !Settings.aimLock; net.show(Mode.SETTINGS)
+                }, 300, 40)
                 card.row(button("HUD ADJUST KARO", "#0F7F72", "#0A4A52") { net.show(Mode.HUD_EDIT) }, 300, 40)
                 card.row(button("SAVE", "#E89A10", "#A85F00") { Settings.save(this); net.show(Mode.MENU) }, 300, 40)
                 place(android.widget.ScrollView(this).apply { addView(card) }, Gravity.CENTER)
