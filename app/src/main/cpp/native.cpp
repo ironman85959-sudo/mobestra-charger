@@ -205,6 +205,7 @@ void appendMeshes(const std::vector<uint8_t>& v) {
     }
 }
 
+void splitLegs();
 void setupGl() {
     buildCube();
     fullProgram = gfx::link(gfx::WORLD_VS, gfx::WORLD_FS);
@@ -235,6 +236,7 @@ void setupGl() {
     meshData[PROPS_AT + PINE] = gfx::pineTree(5, 8.0f).bytes;
     meshData[PROPS_AT + BUSH] = gfx::bush(3).bytes;
     meshData[PROPS_AT + GRASS] = gfx::grassClump(9).bytes;
+    splitLegs();
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) upload(i);
@@ -413,6 +415,27 @@ const float CAMO[5] = {1, 0, 1, 0, 0};
 
 struct Look { float x, y, z, angle; int skin, weapon; float vx, vz; unsigned marker; int stance; bool flash; int action; float progress; };
 
+Mat rolled(float a) {
+    const float s = std::sin(a), c = std::cos(a);
+    return Mat{{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+}
+
+// letkar rengne ke liye khade pairon ke do hisse: baayan aur daayan
+int legAt[2] = {-1, -1};
+void splitLegs() {
+    const std::vector<uint8_t> both = meshData[L_IDLE_AT];
+    for (int side = 0; side < 2; side++) {
+        std::vector<uint8_t> half;
+        for (size_t o = 0; o + 3 * STRIDE <= both.size(); o += 3 * STRIDE) {
+            float x = 0, v;
+            for (int i = 0; i < 3; i++) { std::memcpy(&v, &both[o + i * STRIDE], 4); x += v; }
+            if ((x > 0) == (side == 1)) half.insert(half.end(), both.begin() + o, both.begin() + o + 3 * STRIDE);
+        }
+        if (legAt[side] >= 0 && legAt[side] < static_cast<int>(meshData.size())) meshData[legAt[side]] = std::move(half);  // context dobara bana
+        else { legAt[side] = static_cast<int>(meshData.size()); meshData.push_back(std::move(half)); }
+    }
+}
+
 void soldier(const Look& s) {
     if (s.y < 1.5f) blob(s.x, s.z, s.stance == 2 ? 0.9f : 0.5f);
     glUniform1f(detailLoc, 0.3f);
@@ -447,27 +470,60 @@ void soldier(const Look& s) {
         twist = std::max(-1.1f, std::min(1.1f, twist));
     }
     auto cycle = [&](int count, float speed) { const int i = static_cast<int>(seconds() * speed) % count; return backwards ? count - 1 - i : i; };
+    const bool prone = s.stance == 2, air = s.y > 0.05f, firing = s.flash && s.action != RELOADING;
+    const bool blade = s.weapon == G_KNIFE, pistol = s.weapon == PISTOL, heavy = s.weapon == G_SNIPER || s.weapon == SHOTGUN;
+    const float t = seconds(), step = std::sin(t * 12 * 0.785f);  // daud ka ek kadam
     int low = L_IDLE_AT;
-    if (s.y > 0.05f) low = L_JUMP_AT;
+    if (prone) low = L_IDLE_AT;  // lete hue pair daudte nahi, rengte hain
+    else if (air) low = L_JUMP_AT;
     else if (s.stance == 1) low = moving ? L_SNEAK_AT + cycle(L_SNEAK_N, 8) : L_SIT_AT;
     else if (moving) low = L_RUN_AT + cycle(L_RUN_N, 12);
     int upper = U_AIM_AT;
     if (s.action == RELOADING) upper = U_RELOAD_AT + std::max(0, std::min(U_RELOAD_N - 1, static_cast<int>(s.progress * U_RELOAD_N)));
-    else if (s.flash) upper = U_SHOOT_AT + static_cast<int>(seconds() * 14) % U_SHOOT_N;
+    else if (s.flash) upper = U_SHOOT_AT + static_cast<int>(t * 14) % U_SHOOT_N;
+
+    // har haalat me dhad ka jhukaav: aage (lean), bagal me (tilt), ghumaav (turn), upar-neeche (bob)
+    float lean = 0, tilt = 0, turn = 0, bob = 0;
+    if (!prone) {
+        if (s.stance == 1) lean = 0.16f;                                    // baithkar aage jhuko
+        else if (moving && !air) {                                          // daudna
+            lean = (backwards ? -0.06f : firing ? 0.07f : pistol || blade ? 0.2f : 0.15f);
+            tilt = -twist * 0.08f;
+            bob = std::fabs(step) * 0.05f;
+        } else if (air) lean = 0.1f;
+        else bob = std::sin(t * 2) * 0.008f;                                // saans
+    } else { lean = -0.22f; if (moving) tilt = std::sin(t * 6) * 0.1f; }  // chhati utha kar
+    if (firing && !blade) lean -= (heavy ? 0.09f : pistol ? 0.05f : 0.025f) * (prone ? 0.4f : 1.0f);  // jhatka
+    if (blade && s.flash) { turn = std::sin(t * 14) * 0.7f; lean += 0.2f; }  // chaaku ka vaar
+
     Mat base = root;
-    const bool prone = s.stance == 2;
     if (prone) base = multiply(root, pitched(0, 0.22f, -0.9f, 1.45f));
-    draw3d(low, multiply(base, placed(0, 0, 0, 1, 1, 1, prone ? 0 : twist)));
     const float* hip = PELVIS[low - LOW_AT];
+    if (prone && legAt[0] >= 0) {
+        // rengna: ek ghutna bahar aakar dhakka deta hai, phir doosra
+        for (int side = 0; side < 2; side++) {
+            const float push = moving ? std::max(0.0f, std::sin(t * 6 + side * 3.14159f)) : 0.0f;
+            const float out = (side ? 1 : -1) * (0.08f + push * 0.6f);
+            const Mat leg = multiply(multiply(placed(hip[0], hip[1] + push * 0.14f, hip[2], 1, 1, 1, 0), rolled(out)), placed(-hip[0], -hip[1], -hip[2], 1, 1, 1, 0));
+            draw3d(legAt[side], multiply(base, leg));
+        }
+    } else draw3d(low, multiply(base, placed(0, bob, 0, 1, 1, 1, twist)));
     const float c = std::cos(twist), n = std::sin(twist);
-    const Mat torso = multiply(base, placed(c * hip[0] + n * hip[2], hip[1], -n * hip[0] + c * hip[2], 1, 1, 1, 0));
+    Mat torso = multiply(base, placed(c * hip[0] + n * hip[2], hip[1] + bob, -n * hip[0] + c * hip[2], 1, 1, 1, turn));
+    torso = multiply(multiply(torso, pitched(0, 0, 0, lean)), rolled(tilt));
     draw3d(upper, torso);
     glUniform1f(usePalLoc, 0);
     glUniform1i(matLoc, gfx::PAINT);
     const float* hand = HAND[upper - UP_AT];
-    const bool blade = s.weapon == G_KNIFE;
-    const float swing = blade && s.flash ? 1.2f * std::sin(seconds() * 18) : 0;
-    Mat gun = multiply(torso, pitched(hand[0], hand[1], hand[2], swing + (prone ? -1.45f : s.action == RELOADING ? -0.6f : 0)));
+    // bandook ki pakad: nali kitni neeche (dip), kitni tirchi (cant), kitni peeche (kick)
+    float dip = 0, cant = 0, kick = 0;
+    if (s.action == RELOADING) { dip = 0.55f; cant = pistol ? 0.4f : 0.7f; }              // magazine dikhane ko tircha
+    else if (blade) dip = s.flash ? 1.3f * std::sin(t * 18) : -0.5f;                       // chaaku upar taana hua
+    else if (firing) { kick = heavy ? 0.12f : 0.05f; dip = heavy ? -0.16f : -0.05f; }     // nali upar uchhalti hai
+    else if (!prone && moving && s.stance == 0) { dip = pistol ? 0.5f : 0.22f; cant = pistol ? 0 : 0.25f; }  // daudte waqt nali neeche
+    else if (air) dip = 0.25f;
+    if (prone) dip -= 1.45f + lean;                                                        // lete hue nali seedhi aage
+    Mat gun = multiply(multiply(torso, pitched(hand[0], hand[1], hand[2] - kick, dip)), rolled(cant));
     draw3d(gunModel(s.weapon), gun);
     if (s.flash && s.action != RELOADING && !blade) {  // muh se aag
         const float muzzle[5] = {0.34f, 0.85f, 0.85f, 0.45f, 0.9f}, z0 = muzzle[s.weapon];

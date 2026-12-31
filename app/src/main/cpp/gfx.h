@@ -201,7 +201,7 @@ void main() {
   vec3 H = normalize(sunDir + V);
   col += vec3(1.0, 0.9, 0.75) * pow(max(dot(n, H), 0.0), mix(12.0, 160.0, gloss)) * gloss * sun;
   if (mirror > 0.001) col = mix(col, sky(reflect(-V, n), rough), mirror);
-  if (mat == 8) col += albedo * vec3(0.6, 0.7, 0.9) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * 0.6;
+  if (mat == 8) col += albedo * vec3(0.6, 0.7, 0.9) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * 0.12;
   col += vec3(1.0, 0.75, 0.4) * glow;
   // door ki cheezein hawa ke rang me; sooraj ki taraf sunehri dhundh
   vec3 haze = sky(vec3(-V.x, 0.02, -V.z), 4.0) + vec3(0.25, 0.16, 0.06) * pow(max(dot(-V, sunDir), 0.0), 6.0) * (1.0 - rain);
@@ -331,11 +331,11 @@ void main(){
         if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) light += step(0.99999, texture(depthT, q).r) * fade;
         q += step_; fade *= 0.9;
       }
-      col += vec3(1.0, 0.82, 0.55) * light / 12.0 * 0.55 * sunSeen * (1.0 - smoothstep(0.1, 1.1, distance(uv, sunAt)));
+      col += vec3(1.0, 0.82, 0.55) * light / 12.0 * 0.55 * sunSeen * (1.0 - smoothstep(0.1, 1.1, distance(uv, sunAt))) * smoothstep(8.0, 45.0, d);  // paas ki cheezon (character) par dhundh nahi
     }
     vec3 blur = (texture(colorT, uv + texel * vec2(3, 2)).rgb + texture(colorT, uv + texel * vec2(-3, 2)).rgb
                + texture(colorT, uv + texel * vec2(3, -2)).rgb + texture(colorT, uv + texel * vec2(-3, -2)).rgb) * 0.25;
-    col += max(blur - 0.78, 0.0) * 0.45;  // chamak (bloom)
+    col += max(blur - 0.78, 0.0) * 0.45 * smoothstep(6.0, 30.0, d);  // chamak (bloom)
   }
   // color grade: filmi curve, thandi parchhai, garm roshni
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.32);
@@ -343,7 +343,7 @@ void main(){
   col = mix(vec3(l), col, mix(1.14, 0.75, rain));
   col += mix(vec3(-0.012, 0.004, 0.022), vec3(0.028, 0.008, -0.02), smoothstep(0.15, 0.8, l));
   col *= 1.0 - 0.34 * smoothstep(0.35, 0.95, distance(uv, vec2(0.5)));  // vignette
-  col += (rand(uv * vec2(1931.0, 1087.0) + fract(time * 7.3)) - 0.5) * 0.045;  // film grain
+  col += (rand(uv * vec2(1931.0, 1087.0) + fract(time * 7.3)) - 0.5) * 0.018;  // film grain
   frag = vec4(col, 1.0);
 })";
 
