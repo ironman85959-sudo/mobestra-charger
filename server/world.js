@@ -13,12 +13,14 @@ const HOUSE_SOLIDS = [ // x, z, chaudai, gehrai
 ];
 const HOUSE_LOOT = [[-1.5, 0], [0.5, -2.4], [4.5, -0.5]];
 
-const MAP = 230; // map ki radius (metre)
+const MAP = 300; // map ki radius (metre)
 const BAZAAR = 0, VILLAGE = 1, ROCKS = 2, FOREST = 3, DEPOT = 4, LAKE = 5, CAMP = 6; // world.h ke AreaKind
 const areas = [ // naam, x, z, kism, kitne ghar
   ['Beech Bazaar', 0, 0, BAZAAR, 4], ['Dhaan Nagar', 140, 0, VILLAGE, 6], ['Patthar Tila', -140, 0, ROCKS, 2],
   ['Jungle Basti', 0, 140, FOREST, 3], ['Lakdi Godown', 0, -140, DEPOT, 3], ['Neel Jheel', 100, 100, LAKE, 2],
   ['Tambu Camp', -100, -100, CAMP, 1], ['Upar Gaon', -100, 100, VILLAGE, 4], ['Niche Gaon', 100, -100, VILLAGE, 4],
+  ['Sheher Chowk', -210, 130, BAZAAR, 6], ['Purana Qila', 210, 130, ROCKS, 6], ['Railway Godown', -210, -130, DEPOT, 6],
+  ['Nadi Ghat', 210, -130, LAKE, 2], ['Fauji Camp', 0, 240, CAMP, 2], ['Aam Bagicha', 0, -240, FOREST, 5],
 ];
 const houseSpots = [[-22, -20], [22, -20], [-22, 20], [22, 20], [0, -34], [0, 34]];
 const houses = [];
@@ -49,7 +51,11 @@ cluster(-140, 0, 80, 40, [3, 4, 3]);
 cluster(0, -140, 25, 30, [8, 5]);
 cluster(-100, -100, 14, 18, [9, 10, 8]);
 cluster(100, 100, 14, 24, [9, 0, 10]);
-cluster(0, 0, 420, MAP, [0, 2, 5, 3, 1]);
-cluster(0, 0, 1400, MAP, [6, 6, 7, 6, 5]);
+cluster(0, -240, 90, 40, [0, 1, 5]);
+cluster(210, 130, 30, 40, [3, 4]);
+cluster(0, 240, 16, 22, [9, 10, 8]);
+cluster(-210, -130, 25, 30, [8, 5]);
+cluster(0, 0, 650, MAP, [0, 2, 5, 3, 1]);
+cluster(0, 0, 2000, MAP, [6, 6, 7, 6, 5]);
 
 module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID };

@@ -560,7 +560,7 @@ class MainActivity : Activity() {
 
     private fun box(color: Int, color2: Int, radius: Int) = GradientDrawable(
         GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(color, color2)
-    ).apply { setCornerRadius(dp(radius).toFloat()) }
+    ).apply { setCornerRadius(dp(minOf(radius, 6)).toFloat()); setStroke(dp(1), 0x66FFFFFF) }
 
     private fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
         text = value
@@ -589,7 +589,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         setGravity(Gravity.CENTER)
         setPadding(dp(16), dp(10), dp(16), dp(12))
-        background = box(0xE6101828.toInt(), 0xCC1B2440.toInt(), 18)
+        background = box(0xEB0E1210.toInt(), 0xB31B221C.toInt(), 6)
     }
 
     private fun pick(step: Int) {
@@ -610,11 +610,11 @@ class MainActivity : Activity() {
         val card = column()
         when (net.mode) {
             Mode.MENU -> {
-                card.row(label("MOBESTRA CHARGER", 22f, Color.parseColor("#FFB703")), 250, 0)
-                card.row(button("▶  QUICK MATCH", "#E63946", "#FF7B39") { net.connect("quick") })
-                card.row(button("DOSTO KA ROOM BANAO", "#1D7CF2", "#36B3F5") { net.connect("create") })
-                card.row(button("ROOM CODE SE JUDO", "#168F80", "#34C3A6") { askCode() })
-                card.row(button("PRACTICE (offline)", "#4A5068", "#6B7390") { net.damages.clear(); Native.restart(); net.show(Mode.OFFLINE) })
+                card.row(label("MOBESTRA CHARGER", 22f, Color.parseColor("#E0A93B")), 250, 0)
+                card.row(button("▶  QUICK MATCH", "#C98A1B", "#8A5A0F") { net.connect("quick") })
+                card.row(button("DOSTO KA ROOM BANAO", "#4B5D3A", "#2F3D26") { net.connect("create") })
+                card.row(button("ROOM CODE SE JUDO", "#3D4F5C", "#26333D") { askCode() })
+                card.row(button("PRACTICE (offline)", "#3A3D40", "#24272A") { net.damages.clear(); Native.restart(); net.show(Mode.OFFLINE) })
                 place(card, Gravity.CENTER_VERTICAL or Gravity.START)
                 // neeche daayein: character chuno
                 val chooser = LinearLayout(this).apply { setGravity(Gravity.CENTER) }
@@ -626,24 +626,24 @@ class MainActivity : Activity() {
             }
             Mode.CONNECTING -> {
                 card.row(label(net.message, 16f), 320, 0)
-                card.row(button("WAPAS", "#4A5068", "#6B7390") { hud.quit() })
+                card.row(button("WAPAS", "#3A3D40", "#24272A") { hud.quit() })
             }
             Mode.LOBBY -> {
                 if (net.code.isNotEmpty()) {
                     card.row(label("ROOM CODE", 13f), 250, 0)
-                    card.row(label(net.code, 38f, Color.parseColor("#FFB703")), 250, 0)
+                    card.row(label(net.code, 38f, Color.parseColor("#E0A93B")), 250, 0)
                 }
                 card.row(label(net.message, 16f), 280, 0)
                 if (net.code.isNotEmpty()) {
-                    card.row(button("DOSTO KO BULAO", "#1D7CF2", "#36B3F5") { invite() })
-                    if (net.host) card.row(button("▶  MATCH SHURU KARO", "#E63946", "#FF7B39") { net.startMatch() })
+                    card.row(button("DOSTO KO BULAO", "#4B5D3A", "#2F3D26") { invite() })
+                    if (net.host) card.row(button("▶  MATCH SHURU KARO", "#C98A1B", "#8A5A0F") { net.startMatch() })
                     else card.row(label("Host ke shuru karne ka wait karo", 13f), 250, 0)
                 }
-                card.row(button("WAPAS", "#4A5068", "#6B7390") { hud.quit() })
+                card.row(button("WAPAS", "#3A3D40", "#24272A") { hud.quit() })
             }
             Mode.ENDED -> {
-                card.row(label(net.message, 30f, Color.parseColor("#FFB703")), 300, 0)
-                card.row(button("MENU", "#1D7CF2", "#36B3F5") { hud.quit() })
+                card.row(label(net.message, 30f, Color.parseColor("#E0A93B")), 300, 0)
+                card.row(button("MENU", "#4B5D3A", "#2F3D26") { hud.quit() })
             }
             else -> return
         }

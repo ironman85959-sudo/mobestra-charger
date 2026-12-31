@@ -21,6 +21,8 @@ std::vector<std::vector<uint8_t>> meshData;  // har vertex 16 byte: x y z float,
 std::vector<GLuint> meshBuffer;
 std::chrono::steady_clock::time_point last;
 bool hasLast = false;
+GLint worldLoc = -1, detailLoc = -1;
+GLuint noiseTex = 0;
 float aspect = 2;
 std::atomic<bool> scoped{false};
 
@@ -117,16 +119,43 @@ GLuint shader(GLenum type, const char* code) {
     return s;
 }
 
+// tileable noise texture: mitti, ghaas, deewar par daane
+void buildNoise() {
+    static uint8_t px[256 * 256];
+    auto rnd = [](int x, int y, int p) { uint32_t h = (x % p) * 374761393u + (y % p) * 668265263u + p * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return (h >> 24) / 255.0f; };
+    for (int y = 0; y < 256; y++)
+        for (int x = 0; x < 256; x++) {
+            float n = 0, amp = 0.5f;
+            for (int p = 8; p <= 128; p *= 2, amp *= 0.6f) {
+                const float fx = x * p / 256.0f, fy = y * p / 256.0f;
+                const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
+                const float a = fx - ix, b = fy - iy;
+                const float top = rnd(ix, iy, p) * (1 - a) + rnd(ix + 1, iy, p) * a;
+                const float low = rnd(ix, iy + 1, p) * (1 - a) + rnd(ix + 1, iy + 1, p) * a;
+                n += (top * (1 - b) + low * b - 0.5f) * amp;
+            }
+            px[y * 256 + x] = static_cast<uint8_t>(std::max(0.0f, std::min(255.0f, 128 + n * 255)));
+        }
+    glGenTextures(1, &noiseTex);
+    glBindTexture(GL_TEXTURE_2D, noiseTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 256, 256, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, px);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+}
+
 void setupGl() {
     buildCube();
     program = glCreateProgram();
-    glAttachShader(program, shader(GL_VERTEX_SHADER, "uniform mat4 m; attribute vec3 p; attribute vec4 col; varying lowp vec4 v; void main(){v=col; gl_Position=m*vec4(p,1.0);}"));
-    glAttachShader(program, shader(GL_FRAGMENT_SHADER, "precision mediump float; uniform vec4 c; varying lowp vec4 v; void main(){gl_FragColor=v*c;}"));
+    glAttachShader(program, shader(GL_VERTEX_SHADER, "uniform mat4 m; uniform mat4 w; attribute vec3 p; attribute vec4 col; varying lowp vec4 v; varying vec2 uv; varying float f; void main(){v=col; gl_Position=m*vec4(p,1.0); vec3 q=(w*vec4(p,1.0)).xyz; uv=(q.xz+q.yy)*0.22; f=clamp((gl_Position.w-35.0)/190.0,0.0,0.85);}"));
+    glAttachShader(program, shader(GL_FRAGMENT_SHADER, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform vec4 c; uniform sampler2D t; uniform float k; varying lowp vec4 v; varying vec2 uv; varying float f; void main(){float n=texture2D(t,uv).r*0.6+texture2D(t,uv*0.11).r*0.4; vec4 b=v*c; gl_FragColor=vec4(mix(b.rgb*mix(1.0,n*2.0,k),vec3(0.64,0.69,0.72),f),b.a);}"));
     glLinkProgram(program);
     posLoc = glGetAttribLocation(program, "p");
     colLoc = glGetAttribLocation(program, "col");
     matrixLoc = glGetUniformLocation(program, "m");
     colorLoc = glGetUniformLocation(program, "c");
+    worldLoc = glGetUniformLocation(program, "w");
+    detailLoc = glGetUniformLocation(program, "k");
+    buildNoise();
     meshBuffer.assign(meshData.size(), 0);
     glGenBuffers(static_cast<GLsizei>(meshBuffer.size()), meshBuffer.data());
     for (size_t i = 0; i < meshData.size(); i++) {
@@ -134,7 +163,7 @@ void setupGl() {
         glBufferData(GL_ARRAY_BUFFER, meshData[i].size(), meshData[i].data(), GL_STATIC_DRAW);
     }
     glEnable(GL_DEPTH_TEST);
-    glClearColor(0.53f, 0.77f, 1.0f, 1.0f);
+    glClearColor(0.64f, 0.69f, 0.72f, 1.0f);
     hasLast = false;
 }
 
@@ -143,9 +172,14 @@ Mat placed(float x, float y, float z, float w, float h, float d, float angle) {
     return Mat{{c * w, 0, -s * w, 0, 0, h, 0, 0, s * d, 0, c * d, 0, x, y, z, 1}};
 }
 
-void box(float x, float y, float z, float w, float h, float d, unsigned color, float angle = 0) {
-    Mat mvp = multiply(viewProjection, placed(x, y, z, w, h, d, angle));
+void setMatrix(const Mat& world) {
+    const Mat mvp = multiply(viewProjection, world);
     glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
+    glUniformMatrix4fv(worldLoc, 1, GL_FALSE, world.m);
+}
+
+void box(float x, float y, float z, float w, float h, float d, unsigned color, float angle = 0) {
+    setMatrix(placed(x, y, z, w, h, d, angle));
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
     glDisableVertexAttribArray(colLoc);
@@ -159,8 +193,7 @@ void box(float x, float y, float z, float w, float h, float d, unsigned color, f
 
 void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     if (id >= meshBuffer.size()) return;
-    Mat mvp = multiply(viewProjection, world);
-    glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
+    setMatrix(world);
     glUniform4f(colorLoc, ((tint >> 16) & 255) / 255.0f, ((tint >> 8) & 255) / 255.0f, (tint & 255) / 255.0f, 1);
     glBindBuffer(GL_ARRAY_BUFFER, meshBuffer[id]);
     glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 16, nullptr);
@@ -197,6 +230,7 @@ int legFrame(float angle, float vx, float vz) {
 
 // stance: 0 khada, 1 baitha, 2 leta
 void soldier(float x, float z, float angle, int skin, int weapon, float vx, float vz, unsigned marker, int stance = 0, bool flash = false) {
+    glUniform1f(detailLoc, 0.25f);
     int frame = legFrame(angle, vx, vz);
     const int hold = weapon == PISTOL ? 0 : 1;
     float lift = 0;
@@ -226,37 +260,38 @@ void soldier(float x, float z, float angle, int skin, int weapon, float vx, floa
 }
 
 void prop(const Prop& p) {
+    glUniform1f(detailLoc, 0.7f);
     // model ke neele-hare rang ko asli patton aur patthar jaisa karo
-    const unsigned tint = p.type == ROCK_BIG || p.type == ROCK_TALL ? 0xB4AC9C : p.type == TENT || p.type == FLOWER || p.type == CAMPFIRE ? 0xFFFFFF : 0xF2D45C;
+    const unsigned tint = p.type == ROCK_BIG || p.type == ROCK_TALL ? 0xB4AC9C : p.type == TENT || p.type == FLOWER || p.type == CAMPFIRE ? 0xFFFFFF : 0xB8AE6A;
     model(PROPS + p.type, p.x, 0, p.z, p.x * 1.7f, p.s, p.s, p.s, tint);
 }
 
 // ilaake ke hisaab se zameen ka rang, raaste aur jheel
 void terrain(float px, float pz, float size, const std::vector<Area>& areas) {
-    box(0, -0.5f, 0, size, 1, size, 0x5BA455);
-    for (int i = -12; i <= 12; i++)  // ghaas ke halke-gehre tukde
-        for (int k = -12; k <= 12; k++) {
+    box(0, -0.5f, 0, size, 1, size, 0x56663A);
+    for (int i = -12; i <= 16; i++)  // ghaas ke halke-gehre tukde
+        for (int k = -16; k <= 16; k++) {
             const float x = i * 19.0f + ((i * 7 + k * 13) % 5), z = k * 19.0f + ((i * 3 + k * 11) % 7);
             if ((i + k * 3) % 3 == 0 && std::fabs(x - px) < 70 && std::fabs(z - pz) < 70)
-                box(x, 0.002f, z, 11, 0.004f, 9, (i + k) % 2 ? 0x529A4D : 0x6BB05E, (i * k) * 0.3f);
+                box(x, 0.002f, z, 11, 0.004f, 9, (i + k) % 2 ? 0x4A5A32 : 0x6E7044, (i * k) * 0.3f);
         }
     for (const auto& a : areas) {
         const float len = std::hypot(a.x, a.z);
-        if (len > 1) box(a.x / 2, 0.010f, a.z / 2, 4.5f, 0.012f, len, 0xC2A878, std::atan2(a.x, a.z));  // raasta
-        const unsigned ground = a.kind == ROCKS ? 0x8D8F86 : a.kind == FOREST ? 0x3E7A41 : a.kind == DEPOT ? 0x9C8B6E
+        if (len > 1) box(a.x / 2, 0.010f, a.z / 2, 4.5f, 0.012f, len, 0x8F7D5E, std::atan2(a.x, a.z));  // raasta
+        const unsigned ground = a.kind == ROCKS ? 0x8D8F86 : a.kind == FOREST ? 0x35482C : a.kind == DEPOT ? 0x9C8B6E
                               : a.kind == CAMP ? 0xB59A6A : a.kind == LAKE ? 0xD9C98F : 0xB8A17A;
         const float wide = a.kind == BAZAAR ? 22 : 34;
         box(a.x, 0.018f, a.z, wide, 0.012f, wide, ground);
         box(a.x, 0.020f, a.z, wide, 0.012f, wide, ground, 0.785f);
         if (a.kind == LAKE) {
-            box(a.x, 0.032f, a.z, 20, 0.014f, 20, 0x2F86C9);
-            box(a.x, 0.034f, a.z, 20, 0.014f, 20, 0x3A95D6, 0.785f);
+            box(a.x, 0.032f, a.z, 20, 0.014f, 20, 0x2C5466);
+            box(a.x, 0.034f, a.z, 20, 0.014f, 20, 0x35606F, 0.785f);
         }
     }
     // door ke pahaad, taaki kinara khaali na lage
     for (int i = 0; i < 28; i++) {
         const float t = i * 0.2244f, r = size * 0.56f, h = 14 + (i * 7) % 13;
-        box(std::cos(t) * r, h / 2 - 1, std::sin(t) * r, 26, h, 26, i % 2 ? 0x4E7D5B : 0x5D8C68, t + 0.6f);
+        box(std::cos(t) * r, h / 2 - 1, std::sin(t) * r, 26, h, 26, i % 2 ? 0x4C5A50 : 0x5B675C, t + 0.6f);
     }
 }
 
@@ -288,8 +323,7 @@ void zoneWall(float radius, float px, float pz) {
         const float a = i * 6.2831853f / parts, x = std::cos(a) * radius, z = std::sin(a) * radius;
         if (std::fabs(x - px) > 90 || std::fabs(z - pz) > 90) continue;
         const float pulse = 0.22f + 0.07f * std::sin(seconds() * 3 + i * 0.4f);
-        Mat mvp = multiply(viewProjection, placed(x, 4, z, 0.06f, 8, len, -a));
-        glUniformMatrix4fv(matrixLoc, 1, GL_FALSE, mvp.m);
+        setMatrix(placed(x, 4, z, 0.06f, 8, len, -a));
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, 0, cube);
         glDisableVertexAttribArray(colLoc);
@@ -303,13 +337,13 @@ void zoneWall(float radius, float px, float pz) {
 
 void house(const Spot& h, bool roof) {
     // har ghar ka apna rang
-    const unsigned wallTint = std::fabs(h.x) > std::fabs(h.z) ? 0xFFE3B8 : 0xF2C6B4;
+    const unsigned wallTint = std::fabs(h.x) > std::fabs(h.z) ? 0xC9BCA4 : 0xB0A093;
     const float quarter = 1.5707963f;
     for (int i = 0; i < 4; i++)
         for (int k = 0; k < 3; k++) {
             const float x = h.x - 4.5f + i * 3, z = h.z - 3 + k * 3;
             model(FLOOR, x, -0.17f, z, 0, 1, 1, 1, 0xD9B38C);
-            if (roof) model(ROOF, x, 3.6f, z, 0, 0.84f, 1, 0.84f, 0xC8553D);
+            if (roof) model(ROOF, x, 3.6f, z, 0, 0.84f, 1, 0.84f, 0x7A463A);
         }
     const int front[4] = {WINDOW, DOORWAY, WINDOW, WALL}, back[4] = {WALL, WINDOW, DOORWAY, WINDOW};
     for (int i = 0; i < 4; i++) {
@@ -415,6 +449,8 @@ void draw() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glUseProgram(program);
     glEnableVertexAttribArray(posLoc);
+    glBindTexture(GL_TEXTURE_2D, noiseTex);
+    glUniform1f(detailLoc, 0.7f);
     if (online) drawOnline();
     else if (game.state == START) drawShowcase();
     else drawPractice();

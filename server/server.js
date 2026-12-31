@@ -53,7 +53,7 @@ function makeLoot() {
   const loot = [];
   let n = 0;
   for (const [hx, hz] of W.houses) for (const [x, z] of W.HOUSE_LOOT) loot.push({ type: n++ % 5, x: hx + x, z: hz + z });
-  for (let i = 0; i < 90; i++) loot.push({ type: i % 5, ...freeSpot() });
+  for (let i = 0; i < 150; i++) loot.push({ type: i % 5, ...freeSpot() });
   return loot;
 }
 
@@ -289,7 +289,7 @@ function startServer(port) {
     let room;
     if (m.mode === 'create') { room = new Room(newCode()); rooms.add(room); }
     else if (m.mode === 'code') {
-      const code = String(m.code || '').toUpperCase();
+      const code = (typeof m.code === 'string' ? m.code : '').toUpperCase();
       room = [...rooms].find(r => r.code === code);
       const problem = !room ? 'Ye room code nahi mila' : room.started ? 'Match shuru ho chuka hai' : room.players.size >= room.limit ? 'Room bhar gaya' : null;
       if (problem) { send(ws, { t: 'error', msg: problem }); return ws.close(1000); }
@@ -303,6 +303,9 @@ function startServer(port) {
   }
 
   wss.on('connection', ws => {
+    ws.on('error', () => {});
+    ws.alive = true;
+    ws.on('pong', () => { ws.alive = true; });
     if (wss.clients.size > MAX_SOCKETS) return ws.close(1013, 'full');
     ws.on('message', data => {
       let m;
@@ -321,7 +324,6 @@ function startServer(port) {
       u.stance = m.s === 1 || m.s === 2 ? m.s : 0;
       if (Number.isFinite(m.a)) u.aim = Math.atan2(Math.sin(m.a), Math.cos(m.a));
     });
-    ws.on('error', () => {});
     ws.on('close', () => {
       if (ws.room) ws.room.players.delete(ws);
       if (ws.unit) { ws.unit.ws = null; ws.unit.human = false; }   // jo nikal gaya use bot chalata hai
@@ -334,7 +336,15 @@ function startServer(port) {
       if (room.finished()) { rooms.delete(room); if (waiting === room) waiting = null; }
     }
   }, TICK * 1000);
-  server.on('close', () => clearInterval(timer));
+  // mare hue connection hatao
+  const beat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.alive) { ws.terminate(); continue; }
+      ws.alive = false;
+      ws.ping();
+    }
+  }, 30000);
+  server.on('close', () => { clearInterval(timer); clearInterval(beat); });
   server.listen(port);
   return server;
 }
