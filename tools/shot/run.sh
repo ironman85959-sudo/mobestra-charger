@@ -7,7 +7,10 @@ import glob, struct, os
 from PIL import Image
 for p in glob.glob('app/src/main/assets/tex/*.jpg'):
     im = Image.open(p).convert('RGB'); n = os.path.basename(p)[:-4]
-    open('/tmp/shot/tex%s.raw' % n, 'wb').write(struct.pack('<ii', *im.size) + im.tobytes())
+    open('/tmp/shot/tex%s.raw' % n, 'wb').write(struct.pack('<iii', *im.size, 3) + im.tobytes())
+for n, f, mode in [('atlas', 'atlas.png', 'RGBA'), ('sky', 'sky.jpg', 'RGB')]:
+    im = Image.open('app/src/main/assets/' + f).convert(mode)
+    open('/tmp/shot/%s.raw' % n, 'wb').write(struct.pack('<iii', *im.size, len(mode)) + im.tobytes())
 PY
 g++ -O1 -std=c++17 -Itools/shot/stub -Itools/shot tools/shot/shot.cpp -lEGL -lGLESv2 -o /tmp/shot/shot
 /tmp/shot/shot

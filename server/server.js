@@ -6,7 +6,8 @@ const W = require('./world');
 const SIZE = 50;            // ek match me fighters
 const SQUAD = 8;            // private room me dost
 const MAP = W.MAP;          // map ki radius (metre)
-const SPEED = [1, 0.55, 0.25], BODY = [0.8, 0.6, 0.45]; // khada, baitha, leta
+const SPEED = [1, 0.55, 0.25]; // khada, baitha, leta
+const TRACER = 90;
 const VIEW = 60;            // itni doori tak ka hi data bhejo (bandwidth bachat)
 const TICK = 0.05;          // 20 baar har second
 const LOBBY_SECONDS = Number(process.env.LOBBY_SECONDS || 15);
@@ -17,12 +18,12 @@ const crates = [];
 for (let i = 0; i < 220; i++) {
   const a = i * 2.4, r = 10 + (i * 37) % (MAP - 15), s = 1.5 + (i % 3) * 0.6;
   const x = +(Math.cos(a) * r).toFixed(2), z = +(Math.sin(a) * r).toFixed(2);
-  if (Math.hypot(x, z) > 8 && !W.houses.some(([hx, hz]) => Math.abs(x - hx) < 8.5 && Math.abs(z - hz) < 7)) crates.push([x, z, s]);
+  if (Math.hypot(x, z) > 8 && !W.houses.some(([hx, hz]) => Math.abs(x - hx) < 11.5 && Math.abs(z - hz) < 8.5)) crates.push([x, z, s]);
 }
-const solids = crates.map(([x, z, s]) => [x, z, s, s]);
-for (const [hx, hz] of W.houses) for (const [x, z, w, d] of W.HOUSE_SOLIDS) solids.push([hx + x, hz + z, w, d]);
+const solids = crates.map(([x, z, s]) => [x, z, s, s, Math.min(s, 1.4)]);
+for (const [hx, hz] of W.houses) for (const [x, z, w, d, h] of W.HOUSE_SOLIDS) solids.push([hx + x, hz + z, w, d, h]);
 
-for (const [type, x, z, s] of W.props) if (W.PROP_SOLID[type]) solids.push([x, z, W.PROP_SOLID[type] * s * 2, W.PROP_SOLID[type] * s * 2]);
+for (const [type, x, z, s] of W.props) if (W.PROP_SOLID[type]) solids.push([x, z, W.PROP_SOLID[type] * s * 2, W.PROP_SOLID[type] * s * 2, W.PROP_TALL[type] * s]);
 
 // jaali (grid): har takkar par sirf aas-paas ki cheezein dekho (server kamzor hai)
 const CELL = 10, grid = new Map(), key = (i, k) => (i + 100) * 1000 + (k + 100);
@@ -37,6 +38,15 @@ for (const box of solids) {
 function inWall(x, z, pad) { // pad 1 metre se kam ya barabar
   const near = grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
   return !!near && near.some(([sx, sz, w, d]) => Math.abs(x - sx) < w / 2 + pad && Math.abs(z - sz) < d / 2 + pad);
+}
+// lakeer ke raaste ke khano ki cheezein hi jaancho
+function sight(ax, ay, az, bx, by, bz) {
+  const near = new Set(), steps = Math.ceil(Math.hypot(bx - ax, bz - az) / (CELL / 4)) + 1;
+  for (let i = 0; i <= steps; i++) {
+    const cell = grid.get(key(Math.floor((ax + (bx - ax) * i / steps) / CELL), Math.floor((az + (bz - az) * i / steps) / CELL)));
+    if (cell) for (const box of cell) near.add(box);
+  }
+  return W.clearPath(near, ax, ay, az, bx, by, bz);
 }
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
@@ -77,7 +87,8 @@ function take(u, item) {
     const rank = [0, 2, 1];
     if (u.owned & (1 << item.type)) return false;
     u.owned |= 1 << item.type;
-    if (rank[item.type] > rank[u.weapon]) u.weapon = item.type;
+    u.clip[item.type] = W.MAG[item.type];
+    if (rank[item.type] > rank[u.weapon]) { u.weapon = item.type; u.reload = 0; }
     u.ammo[item.type] = Math.min(W.AMMO_MAX[item.type], u.ammo[item.type] + W.AMMO_PACK[item.type]);
   }
   return true;
@@ -86,7 +97,7 @@ function take(u, item) {
 function switchGun(u) {
   for (let k = 1; k <= 3; k++) {
     const next = (u.weapon + k) % 3;
-    if (u.owned & (1 << next)) { u.weapon = next; return; }
+    if (u.owned & (1 << next)) { u.weapon = next; u.reload = 0; return; }
   }
 }
 
@@ -123,21 +134,34 @@ class Room {
           if (!inWall(p.x, p.z, 0.5)) { spot = p; break; }
         }
       }
-      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: [24, 0, 0], moving: false,
+      const u = { id, ws, human: !!ws, ...spot, angle: 0, hp: 100, cool: 1, mx: 0, mz: 0, fire: false, aim: Math.PI, weapon: W.PISTOL, owned: 1, ammo: [24, 0, 0], clip: [W.MAG[0], 0, 0], pitch: -0.04, jump: 0, reload: 0, picking: 0, dead: 0, pick: 0, moving: false,
         skin: ws ? ws.skin : Math.floor(Math.random() * 5), meds: 1, healing: 0, stance: 0, flash: 0 };
-      if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
+      if (ws) { ws.unit = u; send(ws, { t: 'welcome', id, walls: crates, v: 5, houses: W.houses, props: W.props, areas: W.areas.map(a => a.slice(0, 4)), map: MAP }); }
       this.units.push(u);
     }
   }
 
   alive() { return this.units.filter(u => u.hp > 0); }
 
-  shoot(u, angle, weapon, damage) {
-    u.flash = 0.15;
-    for (let i = 0; i < weapon.pellets; i++) {
-      const a = angle + (i - (weapon.pellets - 1) / 2) * weapon.spread;
-      this.shots.push({ x: u.x, z: u.z, vx: Math.sin(a) * 38, vz: Math.cos(a) * 38, owner: u, damage, life: weapon.life });
+  // ek goli: ray par sabse pehla dushman; beech me deewar na ho to lagti hai
+  bullet(u, ray, alive, range, damage) {
+    let victim = null, best = range, head = false;
+    for (const o of alive) {
+      if (o === u || o.hp <= 0 || this.mates(u, o) || Math.abs(o.x - u.x) > range || Math.abs(o.z - u.z) > range) continue;
+      const hit = W.hitBody(ray, o.x, W.jumpHeight(o.jump), o.z, o.stance);
+      if (hit && hit.t < best) { best = hit.t; victim = o; head = hit.head; }
     }
+    const fromY = W.jumpHeight(u.jump) + W.PIVOT_H[u.stance] - 0.5;
+    const ex = ray.x + ray.dx * best, ey = ray.y + ray.dy * best, ez = ray.z + ray.dz * best;
+    const open = sight(u.x, fromY, u.z, ex, ey, ez);
+    if (victim && open > 0.98) {
+      const d = Math.round(head ? damage * W.HEAD_BONUS : damage);
+      const kill = victim.hp <= d;
+      victim.hp -= d;
+      if (u.ws) send(u.ws, { t: 'hit', x: +victim.x.toFixed(2), z: +victim.z.toFixed(2), d, k: kill, h: head });
+    }
+    const dx = ex - u.x, dy = ey - fromY, dz = ez - u.z, len = Math.hypot(dx, dy, dz);
+    if (len > 0.5) this.shots.push({ x: u.x, y: fromY, z: u.z, vx: dx / len * TRACER, vy: dy / len * TRACER, vz: dz / len * TRACER, owner: u, life: len * open / TRACER });
   }
 
   think(u, alive) {
@@ -154,7 +178,10 @@ class Room {
     else if (Math.random() < 0.02) u.angle = Math.random() * Math.PI * 2;
     if (outside || !target || best > 12) move(u, Math.sin(u.angle) * 3.4 * TICK, Math.cos(u.angle) * 3.4 * TICK);
     if (target && best < 20 && u.cool <= 0) {
-      this.shoot(u, u.angle + (Math.random() - 0.5) * 0.2, W.WEAPONS[W.PISTOL], 8);
+      u.flash = 0.15;
+      const yaw = Math.atan2(target.x - u.x, target.z - u.z) + (Math.random() - 0.5) * 0.14;
+      const pitch = Math.atan2(1.1 - W.PIVOT_H[0], best) + (Math.random() - 0.5) * 0.12;
+      this.bullet(u, W.aimRay(u.x, 0, u.z, yaw, pitch, 0, 0), alive, 30, 8);
       u.cool = 1.3 + Math.random();
     }
   }
@@ -167,24 +194,44 @@ class Room {
       move(u, u.mx * k, u.mz * k);
     }
     u.angle = u.aim;
-    this.loot = this.loot.filter(item => !((item.type >= W.AMMO ? dist(u, item) < 1.2 : u.pick > 0 && dist(u, item) < 2) && take(u, item)));
-    u.pick = Math.max(0, (u.pick || 0) - TICK);
+    this.loot = this.loot.filter(item => {
+      const auto = item.type >= W.AMMO;
+      if (!(auto ? dist(u, item) < 1.2 : u.pick > 0 && dist(u, item) < 2) || !take(u, item)) return true;
+      if (!auto) u.picking = W.PICK_TIME;
+      return false;
+    });
+    u.pick = Math.max(0, u.pick - TICK);
     if (u.healing > 0) {
       u.healing -= TICK;
       if (u.healing <= 0) { u.hp = Math.min(100, u.hp + 60); u.meds--; u.healing = 0; }
     }
-    if (u.fire && u.healing <= 0 && u.cool <= 0 && u.ammo[u.weapon] > 0) {
-      const weapon = W.WEAPONS[u.weapon];
-      // halki aim madad: sirf crosshair ke paas wale dushman par
-      let shot = u.angle, best = 35;
-      for (const o of alive) {
-        if (o === u || this.mates(u, o)) continue;
-        const d = dist(u, o), to = Math.atan2(o.x - u.x, o.z - u.z);
-        if (d < best && Math.abs(Math.atan2(Math.sin(to - u.angle), Math.cos(to - u.angle))) < 0.35) { best = d; shot = to; }
+    const g = u.weapon;
+    if (u.reload > 0) {
+      u.reload -= TICK;
+      if (u.reload <= 0) {
+        const add = Math.min(W.MAG[g] - u.clip[g], u.ammo[g]);
+        u.clip[g] += add; u.ammo[g] -= add; u.reload = 0;
       }
-      this.shoot(u, shot, weapon, weapon.damage);
+    } else if ((u.wantReload || u.clip[g] === 0) && u.clip[g] < W.MAG[g] && u.ammo[g] > 0) u.reload = W.RELOAD_TIME[g];
+    u.wantReload = false;
+    if (u.fire && u.healing <= 0 && u.reload <= 0 && u.cool <= 0 && u.clip[g] > 0) {
+      const weapon = W.WEAPONS[g];
+      u.flash = 0.15;
+      // bahut halki aim madad: sirf daayein-bayein
+      let yaw = u.angle, best = 0.04;
+      const straight = W.aimRay(u.x, 0, u.z, yaw, 0, u.stance);
+      for (const o of alive) {
+        if (o === u || o.hp <= 0 || this.mates(u, o) || dist(u, o) > weapon.range) continue;
+        const to = Math.atan2(o.x - straight.x, o.z - straight.z) - u.angle, off = Math.atan2(Math.sin(to), Math.cos(to));
+        if (Math.abs(off) < best) { best = Math.abs(off); yaw = u.angle + off; }
+      }
+      for (let i = 0; i < weapon.pellets; i++) {
+        const side = i - (weapon.pellets - 1) / 2;
+        const ray = W.aimRay(u.x, W.jumpHeight(u.jump), u.z, yaw + side * weapon.spread, u.pitch + (i % 2 ? 0.5 : -0.5) * weapon.spread, u.stance);
+        this.bullet(u, ray, alive, weapon.range, weapon.damage);
+      }
       u.cool = weapon.cool;
-      u.ammo[u.weapon]--;
+      u.clip[g]--;
     }
   }
 
@@ -203,27 +250,15 @@ class Room {
     for (const u of alive) {
       u.cool -= TICK;
       u.flash -= TICK;
+      u.jump = Math.max(0, u.jump - TICK);
+      u.picking = Math.max(0, u.picking - TICK);
+      if (u.hp <= 0) continue;
       if (u.ws) this.control(u, alive);
       else this.think(u, alive);
       if (Math.hypot(u.x, u.z) > this.radius) u.hp -= 7 * TICK;
     }
-    for (const s of this.shots) {
-      s.life -= TICK;
-      // chhote kadam, taaki goli aadmi ke aar paar na nikle
-      for (let i = 0; i < 4 && s.life > 0; i++) {
-        s.x += s.vx * TICK / 4;
-        s.z += s.vz * TICK / 4;
-        if (inWall(s.x, s.z, 0)) { s.life = 0; break; }
-        const victim = alive.find(u => u !== s.owner && u.hp > 0 && !this.mates(u, s.owner) && dist(u, s) < BODY[u.stance]);
-        if (victim) {
-          const dmg = s.owner.ws && Math.random() < 0.2 ? s.damage * 2 : s.damage; // headshot
-          const kill = victim.hp <= dmg;
-          victim.hp -= dmg;
-          s.life = 0;
-          if (s.owner.ws) send(s.owner.ws, { t: 'hit', x: +victim.x.toFixed(2), z: +victim.z.toFixed(2), d: dmg, k: kill });
-        }
-      }
-    }
+    for (const u of this.units) if (u.hp <= 0) u.dead += TICK;
+    for (const s of this.shots) { s.life -= TICK; s.x += s.vx * TICK; s.y += s.vy * TICK; s.z += s.vz * TICK; }
     this.shots = this.shots.filter(s => s.life > 0);
 
     const living = this.alive();
@@ -245,23 +280,34 @@ class Room {
     for (const ws of this.players) {
       const me = ws.unit;
       if (!me || ws.done || ws.readyState !== 1 || ws.bufferedAmount > 16384) continue;
-      const units = this.units.filter(u => u.hp > 0 && dist(u, me) < VIEW);
+      const units = this.units.filter(u => u.dead < W.DEAD_TIME && dist(u, me) < VIEW);
       const shots = this.shots.filter(s => dist(s, me) < VIEW).slice(0, 255);
       const loot = this.loot.filter(l => dist(l, me) < VIEW).slice(0, 255);
-      const b = Buffer.alloc(14 + units.length * 8 + shots.length * 5 + loot.length * 5);
-      let o = b.writeUInt8(4, 0);
+      const b = Buffer.alloc(15 + units.length * 10 + shots.length * 6 + loot.length * 5);
+      let o = b.writeUInt8(5, 0);
       o = b.writeUInt16LE(Math.round(this.radius * 100), o);
-      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.ammo[me.weapon], me.owned, me.meds, me.healing > 0 ? Math.floor((1 - me.healing / 3) * 100) + 1 : 0, units.length]) o = b.writeUInt8(v, o);
+      for (const v of [left, Math.max(0, Math.ceil(me.hp)), me.id, me.weapon, me.clip[me.weapon], me.ammo[me.weapon], me.owned, me.meds, me.healing > 0 ? Math.floor((1 - me.healing / 3) * 100) + 1 : 0, units.length]) o = b.writeUInt8(v, o);
       const at = p => { o = b.writeInt16LE(Math.round(p.x * 100), o); o = b.writeInt16LE(Math.round(p.z * 100), o); };
+      const part = (timeLeft, total) => Math.max(0, Math.min(31, Math.floor((1 - timeLeft / total) * 32)));
       for (const u of units) {
         o = b.writeUInt8(u.id, o);
         at(u);
         o = b.writeUInt8(Math.round((u.angle / (Math.PI * 2)) * 256) & 255, o);
         o = b.writeUInt8(u.weapon | (this.mates(u, me) ? 4 : 0) | (u.moving ? 8 : 0) | (u.skin << 4) | (u.flash > 0 ? 128 : 0), o);
         o = b.writeUInt8(u.stance, o);
+        o = b.writeUInt8(Math.round(W.jumpHeight(u.jump) * 100), o);
+        const act = u.hp <= 0 ? W.DEAD | (part(1 - Math.min(1, u.dead), 1) << 3)
+          : u.reload > 0 ? W.RELOADING | (part(u.reload, W.RELOAD_TIME[u.weapon]) << 3)
+          : u.picking > 0 ? W.PICKING | (part(u.picking, W.PICK_TIME) << 3) : 0;
+        o = b.writeUInt8(act, o);
       }
       o = b.writeUInt8(shots.length, o);
-      for (const s of shots) { at(s); const turn = Math.round((Math.atan2(s.vx, s.vz) / (Math.PI * 2)) * 128) & 127; o = b.writeUInt8((s.owner === me ? 1 : 0) | (turn << 1), o); }
+      for (const s of shots) {
+        at(s);
+        o = b.writeUInt8(Math.max(0, Math.min(255, Math.round(s.y * 20))), o);
+        const turn = Math.round((Math.atan2(s.vx, s.vz) / (Math.PI * 2)) * 128) & 127;
+        o = b.writeUInt8((s.owner === me ? 1 : 0) | (turn << 1), o);
+      }
       o = b.writeUInt8(loot.length, o);
       for (const l of loot) { o = b.writeUInt8(l.type, o); at(l); }
       ws.send(b);
@@ -321,11 +367,14 @@ function startServer(port) {
       const u = ws.unit;
       if (u && m.t === 'pick') { u.pick = 0.5; return; }
       if (u && m.t === 'switch') return switchGun(u);
+      if (u && m.t === 'reload') { u.wantReload = true; return; }
+      if (u && m.t === 'jump') { if (u.hp > 0 && u.jump <= 0 && u.stance === 0 && u.healing <= 0) u.jump = W.JUMP_TIME; return; }
       if (u && m.t === 'heal') { if (u.healing <= 0 && u.meds > 0 && u.hp < 100) u.healing = 3; return; }
       if (!u || m.t !== 'in') return;
       const clamp = v => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
       u.mx = clamp(m.x); u.mz = clamp(m.z); u.fire = m.f === true;
       u.stance = m.s === 1 || m.s === 2 ? m.s : 0;
+      if (Number.isFinite(m.p)) u.pitch = Math.max(-0.6, Math.min(0.5, m.p));
       if (Number.isFinite(m.a)) u.aim = Math.atan2(Math.sin(m.a), Math.cos(m.a));
     });
     ws.on('close', () => {

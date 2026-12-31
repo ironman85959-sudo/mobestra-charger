@@ -3,3 +3,12 @@
 - Characters, furniture, box: KayKit by Kay Lousberg (kaylousberg.com)
 - Ghar ke tukde aur ped-patthar: Building Kit aur Nature Kit by Kenney (kenney.nl)
 - Bandookein: Ultimate Gun Pack by Quaternius (quaternius.com)
+
+## Naye assets (sab CC0)
+- Character aur animations: Quaternius "Universal Base Characters" aur "Universal Animation Library", github.com/Dallolz/moorfall-assets se
+- Ped, ghaas, jhaadi, patthar aur furniture: Quaternius "Stylized Nature MegaKit" aur "Furniture Pack", github.com/tilakpatell/tilakverse-assets se
+- HDRI aasmaan: Poly Haven "Kloofendal 48d Partly Cloudy (Pure Sky)", github.com/zuujis-cc0/polyhaven-hdris-pure-skies se
+
+`tools/make_models.py <folder>`: folder me `moorfall-assets/`, `tilakverse-assets/` (upar wale repo) aur `sky.hdr` rakho.
+`tools/base_models.bin`: ghar ke tukde, bandook, tambu jaise purane models (Kenney, KayKit, Quaternius).
+`sh tools/shot/run.sh`: bina phone ke game ke screenshot.

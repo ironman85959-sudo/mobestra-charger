@@ -17,12 +17,13 @@ static void save(const char* name) {
     for (int y = H - 1; y >= 0; y--) for (int x = 0; x < W; x++) fwrite(&px[(y * W + x) * 4], 1, 3, f);
     fclose(f);
 }
-static GLuint texture(const std::string& path) {  // 8 byte: w, h; phir RGB
-    auto d = readFile(path); if (d.size() < 8) return 0;
-    int w, h; memcpy(&w, &d[0], 4); memcpy(&h, &d[4], 4);
+static GLuint texture(const std::string& path) {  // 12 byte: w, h, channel; phir pixel
+    auto d = readFile(path); if (d.size() < 12) return 0;
+    int w, h, n; memcpy(&w, &d[0], 4); memcpy(&h, &d[4], 4); memcpy(&n, &d[8], 4);
+    const GLenum fmt = n == 4 ? GL_RGBA : GL_RGB;
     GLuint id; glGenTextures(1, &id); glBindTexture(GL_TEXTURE_2D, id);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, &d[8]);
+    glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, GL_UNSIGNED_BYTE, &d[12]);
     glGenerateMipmap(GL_TEXTURE_2D); return id;
 }
 #include "scenes.h"
@@ -46,7 +47,7 @@ int main() {
     // models.bin ko bina JNI ke padho
     auto v = readFile("app/src/main/assets/models.bin");
     size_t o = 0; auto u32 = [&]() { uint32_t x; memcpy(&x, &v[o], 4); o += 4; return x; };
-    for (uint32_t i = 0, count = u32(); i < count; i++) { size_t b = size_t(u32()) * 16; meshData.emplace_back(v.begin() + o, v.begin() + o + b); o += b; }
+    for (uint32_t i = 0, count = u32(); i < count; i++) { size_t b = size_t(u32()) * STRIDE; meshData.emplace_back(v.begin() + o, v.begin() + o + b); o += b; }
     setupGl();
     loadTextures();
     glViewport(0, 0, W, H); aspect = float(W) / H;

@@ -7,12 +7,12 @@
 #include <vector>
 #include "world.h"
 
-struct NetUnit { int id; float x, z, angle; int weapon; bool mate, moving; int skin; bool flash; int stance; };
-struct NetShot { float x, z; bool mine; float angle; };
+struct NetUnit { int id; float x, z, angle; int weapon; bool mate, moving; int skin; bool flash; int stance; float y; int action; float progress; };
+struct NetShot { float x, y, z; bool mine; float angle; };
 
 struct Snapshot {
     float radius = 150;
-    int alive = 0, hp = 100, me = 0, weapon = 0, ammo = 24, owned = 1, meds = 1, heal = 0;
+    int alive = 0, hp = 100, me = 0, weapon = 0, ammo = 12, reserve = 24, owned = 1, meds = 1, heal = 0;
     float myX = 0, myZ = 0;
     std::vector<NetUnit> units;
     std::vector<NetShot> shots;
@@ -24,16 +24,16 @@ inline bool parseSnapshot(const uint8_t* d, size_t n, Snapshot& out) {
     auto u8 = [&]() -> int { return d[o++]; };
     auto u16 = [&]() -> int { int v = d[o] | (d[o + 1] << 8); o += 2; return v; };
     auto i16 = [&]() -> int { return static_cast<int16_t>(u16()); };
-    if (n < 12 || u8() != 4) return false;
+    if (n < 13 || u8() != 5) return false;
     Snapshot s;
     s.radius = u16() / 100.0f;
-    s.alive = u8(); s.hp = u8(); s.me = u8(); s.weapon = u8(); s.ammo = u8(); s.owned = u8(); s.meds = u8(); s.heal = u8();
+    s.alive = u8(); s.hp = u8(); s.me = u8(); s.weapon = u8(); s.ammo = u8(); s.reserve = u8(); s.owned = u8(); s.meds = u8(); s.heal = u8();
     auto count = [&](size_t each) -> int {
         if (o >= n) return -1;
         int c = u8();
         return o + c * each <= n ? c : -1;
     };
-    int units = count(8);
+    int units = count(10);
     if (units < 0) return false;
     for (int i = 0; i < units; i++) {
         NetUnit u;
@@ -42,14 +42,17 @@ inline bool parseSnapshot(const uint8_t* d, size_t n, Snapshot& out) {
         int f = u8();
         u.weapon = f & 3; u.mate = f & 4; u.moving = f & 8; u.skin = (f >> 4) & 7; u.flash = f & 128;
         u.stance = u8();
+        u.y = u8() / 100.0f;
+        const int a = u8();
+        u.action = a & 7; u.progress = (a >> 3) / 31.0f;
         if (u.id == s.me) { s.myX = u.x; s.myZ = u.z; }
         s.units.push_back(u);
     }
-    int shots = count(5);
+    int shots = count(6);
     if (shots < 0) return false;
     for (int i = 0; i < shots; i++) {
         NetShot k;
-        k.x = i16() / 100.0f; k.z = i16() / 100.0f; const int m = u8();
+        k.x = i16() / 100.0f; k.z = i16() / 100.0f; k.y = u8() / 20.0f; const int m = u8();
         k.mine = m & 1; k.angle = (m >> 1) * 6.2831853f / 128;
         s.shots.push_back(k);
     }
@@ -71,6 +74,7 @@ inline NetUnit between(const Snapshot& prev, const NetUnit& now, float t) {
             NetUnit r = now;
             r.x = p.x + (now.x - p.x) * t;
             r.z = p.z + (now.z - p.z) * t;
+            r.y = p.y + (now.y - p.y) * t;
             return r;
         }
     return now;

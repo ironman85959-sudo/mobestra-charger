@@ -7,7 +7,7 @@ const W = require('./world');
 const { startServer, take, switchGun, inWall } = require('./server');
 
 // loot ke niyam
-const u = { hp: 40, ammo: [0, 0, 0], weapon: W.PISTOL, owned: 1, meds: 1 };
+const u = { hp: 40, ammo: [0, 0, 0], clip: [12, 0, 0], weapon: W.PISTOL, owned: 1, meds: 1 };
 assert(take(u, { type: W.HEALTH }) && u.meds === 2);
 assert(take(u, { type: W.AMMO }) && u.ammo[0] === 12 && u.ammo[1] === 0);
 assert(take(u, { type: W.AMMO_R }) && u.ammo[1] === 30 && u.ammo[0] === 12);
@@ -19,8 +19,42 @@ switchGun(u); assert(u.weapon === W.SHOTGUN);
 switchGun(u); assert(u.weapon === W.PISTOL);
 // ghar ke darwaze khule hain, andar ka loot deewar me nahi
 for (const [hx, hz] of W.houses) {
-  assert(!inWall(hx - 1.5, hz + 4.5, 0.4) && !inWall(hx + 1.5, hz - 4.5, 0.4), 'darwaza band');
+  assert(!inWall(hx - 1.5, hz + W.HOUSE_D, 0.4) && !inWall(hx + 1.5, hz - W.HOUSE_D, 0.4), 'darwaza band');
   for (const [x, z] of W.HOUSE_LOOT) assert(!inWall(hx + x, hz + z, 0.3), 'loot deewar me');
+}
+
+// app (world.h) aur server (world.js) ki takkar ek jaisi
+const header = fs.readFileSync(__dirname + '/../app/src/main/cpp/world.h', 'utf8');
+const table = name => {
+  const body = header.match(new RegExp(name + '(?:\\[\\w*\\])? = (\\{[^{}]*\\}|\\{[\\s\\S]*?\\n\\};)'))[1];
+  return body.replace(/(\d)f/g, '$1').match(/-?\d+(\.\d+)?/g).map(Number);
+};
+assert.deepStrictEqual(table('HOUSE_WALLS'), W.HOUSE_WALLS.flat(), 'deewar alag');
+assert.deepStrictEqual(table('HOUSE_ITEMS'), W.HOUSE_ITEMS.flat(), 'furniture alag');
+assert.deepStrictEqual(table('PROP_SOLID'), W.PROP_SOLID);
+assert.deepStrictEqual(table('PROP_TALL'), W.PROP_TALL);
+assert.deepStrictEqual(table('MAG'), W.MAG);
+assert.deepStrictEqual(table('PIVOT_H'), W.PIVOT_H);
+// hall se har kamre tak raasta (chalne wale ka aadha naap 0.4)
+{
+  const [hx, hz] = W.houses[0], seen = new Set(), queue = [[0, 0]], step = 0.25;
+  while (queue.length) {
+    const [i, k] = queue.pop(), key = i + ',' + k;
+    if (seen.has(key) || Math.abs(i * step) > 8.6 || Math.abs(k * step) > 5.6 || inWall(hx + i * step, hz + k * step, 0.4)) continue;
+    seen.add(key);
+    queue.push([i + 1, k], [i - 1, k], [i, k + 1], [i, k - 1]);
+  }
+  for (const [x, z] of W.HOUSE_LOOT) assert(seen.has(Math.round(x / step) + ',' + Math.round(z / step)), `kamra band ${x},${z}`);
+}
+// headshot sirf sar par
+{
+  const ray = height => W.aimRay(0, height - W.PIVOT_H[0], 0, 0, 0, 0, 0);
+  assert(W.hitBody(ray(1.66), 0, 0, 10, 0).head);
+  assert(!W.hitBody(ray(1.1), 0, 0, 10, 0).head);
+  assert(!W.hitBody(ray(2.2), 0, 0, 10, 0));
+  assert(!W.hitBody(ray(1.66), 0, 0, 10, 2), 'lete hue ke upar se nikle');
+  assert(W.clearPath([[0, 5, 2, 0.3, 3.6]], 0, 1.4, 0, 0, 1.4, 10) < 0.6, 'deewar goli roke');
+  assert(W.clearPath([[0, 5, 2, 2, 0.9]], 0, 1.4, 0, 0, 1.4, 10) === 1, 'neechi cheez ke upar se');
 }
 
 const SECONDS = 20;
@@ -44,7 +78,7 @@ server.on('listening', () => {
     else if (m.t === 'welcome') squad.welcomes++;
   };
   const mateFlag = d => {
-    for (let i = 0, o = 12; i < d[11]; i++, o += 8) if (d[o + 6] & 4) squad.mates++;
+    for (let i = 0, o = 13; i < d[12]; i++, o += 10) if (d[o + 6] & 4) squad.mates++;
   };
   client({ mode: 'create' }, onSquad, mateFlag);
   client({ mode: 'code', code: 'XXXXX' }, m => { if (m.t === 'error') squad.error = m.msg; });

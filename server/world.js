@@ -4,17 +4,81 @@ const PISTOL = 0, RIFLE = 1, SHOTGUN = 2, AMMO = 3, HEALTH = 4, AMMO_R = 5, AMMO
 const AMMO_MAX = [60, 120, 30], AMMO_PACK = [12, 30, 8];
 const ammoGun = type => type === AMMO ? PISTOL : type === AMMO_R ? RIFLE : type === AMMO_S ? SHOTGUN : -1;
 const WEAPONS = [
-  { damage: 20, cool: 0.35, life: 1.0, pellets: 1, spread: 0 },
-  { damage: 18, cool: 0.15, life: 1.1, pellets: 1, spread: 0 },
-  { damage: 12, cool: 0.9, life: 0.4, pellets: 5, spread: 0.09 },
+  { damage: 20, cool: 0.35, range: 38, pellets: 1, spread: 0 },
+  { damage: 18, cool: 0.15, range: 42, pellets: 1, spread: 0 },
+  { damage: 12, cool: 0.9, range: 16, pellets: 5, spread: 0.045 },
 ];
-const HOUSE_SOLIDS = [ // x, z, chaudai, gehrai
-  [-4.3, 4.5, 3.4, 0.3], [2.8, 4.5, 6.4, 0.3],
-  [-2.8, -4.5, 6.4, 0.3], [4.3, -4.5, 3.4, 0.3],
-  [-6, 0, 0.3, 9], [6, 0, 0.3, 9],
-  [-4.9, -2.7, 1.5, 2.9], [4.2, -3.8, 2.2, 1.1], [3.9, 2.0, 1.6, 1.6],
+const MAG = [12, 30, 6], RELOAD_TIME = [1.4, 2.0, 2.4];
+const JUMP_TIME = 0.7, JUMP_HEIGHT = 0.8, PICK_TIME = 0.7, DEAD_TIME = 3, HEAD_BONUS = 2.5;
+const RELOADING = 1, PICKING = 2, DEAD = 3;
+const jumpHeight = left => left <= 0 ? 0 : 4 * JUMP_HEIGHT * (1 - left / JUMP_TIME) * (left / JUMP_TIME);
+
+// ghar 18 x 12 m. [x, z, ghooma, kism: 0 deewar, 1 darwaza, 2 khidki]
+const HOUSE_W = 9, HOUSE_D = 6, WALL_H = 3.6;
+const HOUSE_WALLS = [
+  [-7.5, 6, 1, 2], [-4.5, 6, 1, 0], [-1.5, 6, 1, 1], [1.5, 6, 1, 2], [4.5, 6, 1, 0], [7.5, 6, 1, 2],
+  [-7.5, -6, 1, 0], [-4.5, -6, 1, 2], [-1.5, -6, 1, 2], [1.5, -6, 1, 1], [4.5, -6, 1, 2], [7.5, -6, 1, 0],
+  [-9, -4.5, 0, 0], [-9, -1.5, 0, 2], [-9, 1.5, 0, 2], [-9, 4.5, 0, 0],
+  [9, -4.5, 0, 0], [9, -1.5, 0, 2], [9, 1.5, 0, 2], [9, 4.5, 0, 0],
+  [-3, -4.5, 0, 0], [-3, -1.5, 0, 1], [-3, 1.5, 0, 1], [-3, 4.5, 0, 0],
+  [3, -4.5, 0, 0], [3, -1.5, 0, 1], [3, 1.5, 0, 0], [3, 4.5, 0, 0],
+  [-7.5, 0, 1, 0], [-4.5, 0, 1, 0],
 ];
-const HOUSE_LOOT = [[-1.5, 0], [0.5, -2.4], [4.5, -0.5]];
+// [model, x, z, ghumav, chaudai, gehrai, oonchai]
+const HOUSE_ITEMS = [
+  [5, -7.4, 4.8, 0, 2.7, 1.7, 0.9], [8, -8.55, 1.4, 0, 0.5, 0.9, 2.0], [17, -3.6, 5.5, 0, 0.4, 0.4, 1.6],
+  [5, -7.4, -4.8, 0, 2.7, 1.7, 0.9], [15, -8.55, -1.4, 0, 0.6, 1.0, 1.9], [18, -3.6, -5.3, 0, 0.5, 1.0, 0.9],
+  [14, 2.25, 3.6, 2, 1.15, 2.1, 0.95], [16, 0.5, 3.6, 0, 1.0, 1.65, 0.45], [15, -2.55, -4.5, 0, 0.6, 1.0, 1.9],
+  [7, 6.0, 0.5, 0, 1.45, 1.35, 0.8], [6, 6.0, -0.7, 0, 0.45, 0.45, 1.0], [6, 6.0, 1.7, 2, 0.45, 0.45, 1.0],
+  [8, 8.55, 4.4, 2, 0.5, 0.9, 2.0], [15, 8.55, -4.0, 2, 0.6, 1.0, 1.9], [14, 5.6, 5.3, 1, 2.1, 1.15, 0.95],
+];
+const HOUSE_LOOT = [[-5.5, 3], [-5.5, -3], [0, -1], [6, -3], [7, 2.6]];
+
+// ek ghar ki takkar wali cheezein [x, z, chaudai, gehrai, oonchai]
+const HOUSE_SOLIDS = [];
+for (const [x, z, turned, kind] of HOUSE_WALLS)
+  for (const [along, len] of kind === 1 ? [[-1.3, 0.4], [1.3, 0.4]] : [[0, 3]])
+    HOUSE_SOLIDS.push(turned ? [x + along, z, len, 0.3, WALL_H] : [x, z + along, 0.3, len, WALL_H]);
+for (const [, x, z, , wide, deep, tall] of HOUSE_ITEMS) HOUSE_SOLIDS.push([x, z, wide, deep, tall]);
+
+// goli: kandhe ke upar "pivot" se nikli lakeer (world.h ka aimRay / hitBody / clearPath)
+const PIVOT_H = [1.95, 1.4, 0.7], SIDE = 0.9;
+const HEAD_H = [1.66, 1.15, 0.42], HEAD_R = 0.2, BODY_TOP = [1.46, 0.95, 0.36], BODY_R = [0.42, 0.45, 0.6];
+function aimRay(x, y, z, yaw, pitch, stance, side = SIDE) {
+  const c = Math.cos(pitch);
+  return { x: x - Math.cos(yaw) * side, y: PIVOT_H[stance] + y, z: z + Math.sin(yaw) * side, dx: Math.sin(yaw) * c, dy: Math.sin(pitch), dz: Math.cos(yaw) * c };
+}
+function hitBody(r, x, y, z, stance) {
+  const ox = x - r.x, oy = y + HEAD_H[stance] - r.y, oz = z - r.z;
+  const t = ox * r.dx + oy * r.dy + oz * r.dz;
+  if (t > 0 && ox * ox + oy * oy + oz * oz - t * t < HEAD_R * HEAD_R) return { t, head: true };
+  const a = r.dx * r.dx + r.dz * r.dz, b = ox * r.dx + oz * r.dz, c = ox * ox + oz * oz - BODY_R[stance] ** 2;
+  const disc = b * b - a * c;
+  if (disc < 0) return null;
+  const out = (b + Math.sqrt(disc)) / a;
+  for (let s = Math.max(0, (b - Math.sqrt(disc)) / a); s <= out; s += 0.05) {
+    const at = r.y + r.dy * s;
+    if (at >= y && at <= y + BODY_TOP[stance]) return { t: s, head: false };
+  }
+  return null;
+}
+function clearPath(solids, ax, ay, az, bx, by, bz) {
+  let stop = 1;
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  for (const [x, z, w, d, h] of solids) {
+    let lo = 0, hi = stop;
+    const slab = (from, delta, min, max) => {
+      if (Math.abs(delta) < 1e-6) return from >= min && from <= max;
+      let a = (min - from) / delta, b = (max - from) / delta;
+      if (a > b) [a, b] = [b, a];
+      lo = Math.max(lo, a); hi = Math.min(hi, b);
+      return lo <= hi;
+    };
+    if (slab(ax, dx, x - w / 2, x + w / 2) && slab(az, dz, z - d / 2, z + d / 2) && slab(ay, dy, -1, h)) stop = lo;
+  }
+  if (by < 0 && dy < 0) stop = Math.min(stop, ay / -dy);
+  return stop;
+}
 
 const MAP = 300; // map ki radius (metre)
 const BAZAAR = 0, VILLAGE = 1, ROCKS = 2, FOREST = 3, DEPOT = 4, LAKE = 5, CAMP = 6; // world.h ke AreaKind
@@ -35,6 +99,7 @@ for (const [, cx, cz, kind, count] of areas)
 
 // ped-patthar: 0-2 ped, 3-4 patthar, 5 jhaadi, 6 ghaas, 7 phool, 8 lattha, 9 tambu, 10 aag
 const PROP_SOLID = [0.35, 0.4, 0.4, 1.3, 1.1, 0, 0, 0, 1.1, 1.4, 0];
+const PROP_TALL = [99, 99, 99, 1.7, 2.4, 0, 0, 0, 0.6, 2.0, 0];
 let seed = 7;
 const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647; // har baar ek jaisa map
 const props = [];
@@ -44,7 +109,7 @@ function cluster(cx, cz, count, spread, types) {
     const x = +(cx + Math.cos(t) * r).toFixed(1), z = +(cz + Math.sin(t) * r).toFixed(1), type = types[i % types.length];
     const pad = PROP_SOLID[type] * s + 1.2;
     if (Math.hypot(x, z) > MAP - 3) continue;
-    if (houses.some(([hx, hz]) => Math.abs(x - hx) < 6 + pad && Math.abs(z - hz) < 4.5 + pad)) continue;
+    if (houses.some(([hx, hz]) => Math.abs(x - hx) < HOUSE_W + pad && Math.abs(z - hz) < HOUSE_D + pad)) continue;
     if (PROP_SOLID[type] && areas.some(a => a[3] === LAKE && Math.hypot(x - a[1], z - a[2]) < 12)) continue;
     props.push([type, x, z, +s.toFixed(2)]);
   }
@@ -59,6 +124,8 @@ cluster(210, 130, 30, 40, [3, 4]);
 cluster(0, 240, 16, 22, [9, 10, 8]);
 cluster(-210, -130, 25, 30, [8, 5]);
 cluster(0, 0, 650, MAP, [0, 2, 5, 3, 1]);
-cluster(0, 0, 2000, MAP, [6, 6, 7, 6, 5]);
+cluster(0, 0, 2000, MAP, [6, 6, 7, 6, 6]);
 
-module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, AMMO_MAX, AMMO_PACK, ammoGun, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID };
+module.exports = { PISTOL, RIFLE, SHOTGUN, AMMO, HEALTH, AMMO_R, AMMO_S, LOOT_TYPES, AMMO_MAX, AMMO_PACK, ammoGun, WEAPONS, HOUSE_SOLIDS, HOUSE_LOOT, houses, MAP, areas, props, PROP_SOLID, PROP_TALL,
+  MAG, RELOAD_TIME, JUMP_TIME, PICK_TIME, DEAD_TIME, HEAD_BONUS, RELOADING, PICKING, DEAD, jumpHeight, HOUSE_W, HOUSE_D, HOUSE_WALLS, HOUSE_ITEMS,
+  PIVOT_H, aimRay, hitBody, clearPath };
