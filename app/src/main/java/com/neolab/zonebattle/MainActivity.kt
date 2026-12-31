@@ -626,6 +626,7 @@ class MainActivity : Activity() {
         val card = column()
         when (net.mode) {
             Mode.MENU -> {
+                card.row(android.widget.ImageView(this).apply { setImageResource(R.drawable.logo) }, 250, 64)
                 card.row(label("MOBESTRA CHARGER", 22f, Color.parseColor("#E0A93B")), 250, 0)
                 card.row(button("▶  QUICK MATCH", "#C98A1B", "#8A5A0F") { net.connect("quick") })
                 card.row(button("DOSTO KA ROOM BANAO", "#4B5D3A", "#2F3D26") { net.connect("create") })
