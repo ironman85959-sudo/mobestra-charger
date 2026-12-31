@@ -107,7 +107,7 @@ enum class Mode { MENU, OFFLINE, CONNECTING, LOBBY, ONLINE, ENDED }
 class NativeRenderer(private val hud: View) : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         Native.surfaceCreated()
-        val files = arrayOf("tex/0.jpg", "tex/1.jpg", "tex/2.jpg", "tex/3.jpg", "tex/4.jpg", "atlas.png", "sky.jpg")
+        val files = arrayOf("tex/0.jpg", "tex/1.jpg", "tex/2.jpg", "tex/3.jpg", "tex/4.jpg", "atlas.png", "sky.jpg", "char.jpg", "fabric_n.png")
         val ids = IntArray(files.size)
         GLES20.glGenTextures(files.size, ids, 0)
         // patton ke kinare kaale na padein, isliye alpha se rang guna na ho

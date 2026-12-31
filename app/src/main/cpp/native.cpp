@@ -30,7 +30,8 @@ GLint worldLoc = -1, detailLoc = -1;
 GLuint noiseTex = 0;
 GLint photoLoc = -1, wallLoc = -1;
 GLuint photos[5] = {0, 0, 0, 0, 0};  // eent, plaster, concrete, jung laga lohaa, sadak
-GLuint atlasTex = 0, skyTex = 0, skyProgram = 0;
+GLuint atlasTex = 0, skyTex = 0, skyProgram = 0, charTex = 0, fabricTex = 0;
+GLint camoLoc = -1;
 GLint nrmLoc = -1, uvLoc = -1, palLoc = -1, usePalLoc = -1;
 float camDir[3] = {0, 0, 1}, camFov = 55;
 float eye[3] = {0, 2, 0};
@@ -181,10 +182,10 @@ void setupGl() {
     matrixLoc = at("m"); colorLoc = at("c"); worldLoc = at("w"); detailLoc = at("k");
     palLoc = at("pal"); usePalLoc = at("usePal"); photoLoc = at("h"); wallLoc = at("u");
     matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
-    reflOnLoc = at("reflOn"); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
+    camoLoc = at("camo"); reflOnLoc = at("reflOn"); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
-    glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5);
+    glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5);
     buildNoise();
     // sky.jpg ke mipmap (environment map) Kotlin banata hai
     // code se bane mesh models ke peeche jodo (context dobara bane to na doharayein)
@@ -300,23 +301,32 @@ float seconds() {
     return std::chrono::duration<float>(std::chrono::steady_clock::now() - begin).count();
 }
 
-// har character ka libaas: shirt, pant, joote, chamdi, vest, baal, dastane
-const unsigned OUTFITS[5][7] = {
-    {0x5B6B3A, 0x474F34, 0x2A2118, 0xC68C64, 0x3A4228, 0x1C140E, 0x22251C},  // SIPAHI
-    {0x2E3338, 0x25282C, 0x121212, 0xA86F4C, 0x4A4F55, 0x0E0B0A, 0x151515},  // COMMANDO
-    {0xA8895C, 0x6B5A3E, 0x3A2A1C, 0xD19A72, 0x7A6238, 0x3B2615, 0x4A3524},  // SHIKARI
-    {0x8E2F28, 0x23324A, 0x1D1A18, 0xC68C64, 0x1F1F22, 0x140E0A, 0x2B2B2E},  // RIDER
-    {0x35577A, 0x8A8578, 0x33261C, 0xE0AC86, 0x2B3A4A, 0x5A3A1E, 0x2A2A2A},  // PILOT
+// har character ka libaas: shirt, pant, joote, chamdi, dhad, baal, dastane, helmet, backpack, vest, pouch, knee, topi
+// NONE = wo cheez is character ne nahi pehni
+const unsigned NONE = 0xFF000000u;
+const unsigned OUTFITS[5][13] = {
+    {0x5C6638, 0x4E5636, 0x2E241A, 0xB97E56, 0x525C34, 0x1C140E, 0x2A2C22, 0x55603A, 0x4A4C30, 0x3E452A, 0x565032, 0x33362A, NONE},  // SIPAHI
+    {0x2A2E34, 0x23262B, 0x101012, 0x9A6444, 0x262A30, 0x0E0B0A, 0x141416, 0x1E2126, NONE, 0x2E3238, 0x1A1C20, 0x18191C, NONE},      // COMMANDO
+    {0x9A8058, 0x6E5E42, 0x46301E, 0xC89068, 0x8A7450, 0x3B2615, 0x4A3524, NONE, 0x5C4A30, NONE, 0x4A3A26, NONE, 0x7A6642},          // SHIKARI
+    {0x8E2F28, 0x2A3C58, 0x1D1A18, 0xB97E56, 0x8E2F28, 0x140E0A, 0x252528, NONE, NONE, NONE, 0x2A2018, 0x222226, 0x1A1A1E},          // RIDER
+    {0x3A5A7E, 0x6E6A60, 0x3A2C20, 0xD6A27C, 0x35546F, 0x6A4420, 0x2E2E30, 0xB8BCC2, 0x6A4E30, 0x2E3A46, 0x3A3026, NONE, NONE},      // PILOT
 };
+const float CAMO[5] = {1, 0, 1, 0, 0};
 
 struct Look { float x, y, z, angle; int skin, weapon; float vx, vz; unsigned marker; int stance; bool flash; int action; float progress; };
 
 void soldier(const Look& s) {
     glUniform1f(detailLoc, 0.3f);
-    float palette[8 * 3] = {0};
-    for (int i = 0; i < 7; i++)
-        for (int k = 0; k < 3; k++) palette[(i + 1) * 3 + k] = ((OUTFITS[s.skin % 5][i] >> (16 - 8 * k)) & 255) / 255.0f;
-    glUniform3fv(palLoc, 8, palette);
+    float palette[14 * 3] = {1, 1, 1};
+    for (int i = 0; i < 13; i++) {
+        const unsigned color = OUTFITS[s.skin % 5][i];
+        for (int k = 0; k < 3; k++) palette[(i + 1) * 3 + k] = color == NONE ? -1.0f : ((color >> (16 - 8 * k)) & 255) / 255.0f;
+    }
+    glUniform3fv(palLoc, 14, palette);
+    glUniform1f(camoLoc, CAMO[s.skin % 5]);
+    glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, charTex);
+    glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, fabricTex);
+    glActiveTexture(GL_TEXTURE0);
     if (s.marker) box(s.x, 0.03f, s.z, 0.9f, 0.04f, 0.9f, s.marker, s.angle);
     glUniform1f(usePalLoc, 1);
     glUniform1i(matLoc, gfx::CLOTH);
@@ -354,6 +364,7 @@ void soldier(const Look& s) {
     const Mat torso = multiply(base, placed(c * hip[0] + n * hip[2], hip[1], -n * hip[0] + c * hip[2], 1, 1, 1, 0));
     draw3d(upper, torso);
     glUniform1f(usePalLoc, 0);
+    glUniform1i(matLoc, gfx::PAINT);
     const float* hand = HAND[upper - UP_AT];
     Mat gun = multiply(torso, pitched(hand[0], hand[1], hand[2], prone ? -1.45f : s.action == RELOADING ? -0.6f : 0));
     draw3d(GUN_PISTOL + s.weapon, gun);
@@ -897,11 +908,13 @@ JNI(void, newGame)(JNIEnv*, jobject) {
 }
 
 JNI(void, setTextures)(JNIEnv* env, jobject, jintArray ids) {
-    jint v[7] = {0, 0, 0, 0, 0, 0, 0};
-    env->GetIntArrayRegion(ids, 0, 7, v);
+    jint v[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    env->GetIntArrayRegion(ids, 0, 9, v);
     for (int i = 0; i < 5; i++) photos[i] = static_cast<GLuint>(v[i]);
     atlasTex = static_cast<GLuint>(v[5]);
     skyTex = static_cast<GLuint>(v[6]);
+    charTex = static_cast<GLuint>(v[7]);
+    fabricTex = static_cast<GLuint>(v[8]);
 }
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) { setupGl(); }

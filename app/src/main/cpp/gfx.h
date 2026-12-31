@@ -36,12 +36,13 @@ inline GLuint link(const char* vs, const char* fs) {
 
 // ---------- duniya ka shader ----------
 const char* const WORLD_VS = R"(#version 300 es
-uniform mat4 m, w; uniform vec4 c; uniform float usePal; uniform vec3 pal[8];
+uniform mat4 m, w; uniform vec4 c; uniform float usePal; uniform vec3 pal[14];
 in vec3 p; in vec4 col; in vec3 nrm; in vec2 tc;
-out vec3 v, P, N; out vec2 at; out float depthW;
+out vec3 v, P, N; out vec2 at; out float depthW; flat out int reg;
 void main(){
   vec3 base = col.rgb;
-  if (usePal > 0.5) { int i = int(col.a * 255.0 + 0.5); if (i > 0) base = pal[i]; }
+  reg = 0;
+  if (usePal > 0.5) { reg = int(col.a * 255.0 + 0.5); if (reg > 0) base = pal[reg]; }
   v = base * c.rgb; at = tc;
   P = (w * vec4(p, 1.0)).xyz;
   // naap badalne par normal sahi rahe
@@ -52,10 +53,10 @@ void main(){
 
 const char* const WORLD_FS = R"(#version 300 es
 precision highp float; precision highp sampler2DShadow;
-uniform vec4 c; uniform sampler2D noiseT, photoT, atlasT, envT, reflT; uniform sampler2DShadow shadowT;
+uniform vec4 c; uniform sampler2D noiseT, photoT, atlasT, envT, reflT, charT, fabricT; uniform float usePal, camo; uniform sampler2DShadow shadowT;
 uniform float k, h, u, time, wet, clipY, shadowOn, reflOn, rain; uniform int mat;
 uniform vec3 eye, sunDir; uniform mat4 lightVP; uniform vec2 screen;
-in vec3 v, P, N; in vec2 at; in float depthW;
+in vec3 v, P, N; in vec2 at; in float depthW; flat in int reg;
 out vec4 frag;
 
 float noise(vec2 q) { return texture(noiseT, q).r; }
@@ -73,6 +74,17 @@ vec3 bump(vec3 n, float height, float strength) {
   vec3 g = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
   return normalize(abs(det) * n - g * strength);
 }
+// uv se tangent frame nikaal kar asli normal map lagao
+vec3 normalMap(vec3 n, vec2 q, vec3 t, float strength) {
+  vec3 dp1 = dFdx(P), dp2 = dFdy(P); vec2 du1 = dFdx(q), du2 = dFdy(q);
+  vec3 a = cross(dp2, n), b = cross(n, dp1);
+  vec3 T = a * du1.x + b * du2.x, B = a * du1.y + b * du2.y;
+  float scale = max(dot(T, T), dot(B, B));
+  if (scale < 1e-14) return n;
+  float k = inversesqrt(scale);
+  t = t * 2.0 - 1.0;
+  return normalize(T * k * t.x * strength + B * k * t.y * strength + n * t.z);
+}
 float shadow(vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec4 s = lightVP * vec4(P + n * 0.08, 1.0);
@@ -86,6 +98,8 @@ float shadow(vec3 n) {
 void main() {
   if (P.y < clipY) discard;
   vec4 x = texture(atlasT, at);
+  bool person = usePal > 0.5;
+  if (person) { if (v.r < 0.0) discard; x = vec4(1.0); }  // is libaas me ye gear nahi
   if (x.a < 0.45) discard;
   vec3 n = normalize(N);
   vec3 V = normalize(eye - P);
@@ -136,7 +150,24 @@ void main() {
   } else if (mat == 7) {
     mirror = 0.65; gloss = 1.0; rough = 0.5;
   } else if (mat == 8) {
-    height = noise(P.xy * 3.0 + P.zz * 2.0); strength = 0.012; gloss = 0.08;
+    vec3 skinT = texture(charT, at).rgb;
+    float lum = dot(skinT, vec3(0.3, 0.59, 0.11));
+    if (reg == 0) { albedo = skinT * v; gloss = 0.9; }                       // aankh
+    else if (reg == 4) { albedo = v * clamp(skinT / vec3(0.50, 0.34, 0.27), 0.35, 1.7); gloss = 0.16; height = lum; strength = 0.006; }
+    else if (reg == 6) { albedo = v * (0.6 + 1.1 * noise(at * 24.0)); gloss = 0.25; }
+    else {
+      vec2 q = at * 5.0;
+      if (camo > 0.5 && (reg == 1 || reg == 2 || reg == 5 || reg == 8 || reg == 13)) {
+        float a = noise(at * 2.3), b = noise(at * 3.7 + 0.43);
+        albedo = v * (a > 0.56 ? 0.58 : b > 0.57 ? 1.45 : 1.0);
+      } else albedo = v;
+      albedo *= 0.88 + 0.24 * noise(at * 11.0);
+      bool hard = reg == 8 || reg == 12;
+      vec3 nt = texture(fabricT, hard ? q * 3.0 : q).rgb;
+      n = normalMap(n, q, nt, hard ? 0.25 : reg == 3 ? 0.4 : 0.9);
+      albedo *= 0.8 + 0.2 * nt.b * nt.b;                                  // silwat me halka andhera
+      gloss = reg == 3 ? 0.3 : hard ? 0.45 : reg == 7 ? 0.2 : 0.06;
+    }
   }
   if (mat == 4) {  // paani: lehrein, parchhai (planar reflection), sooraj ki chamak
     vec2 q = P.xz;

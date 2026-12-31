@@ -8,7 +8,7 @@ from PIL import Image
 for p in glob.glob('app/src/main/assets/tex/*.jpg'):
     im = Image.open(p).convert('RGB'); n = os.path.basename(p)[:-4]
     open('/tmp/shot/tex%s.raw' % n, 'wb').write(struct.pack('<iii', *im.size, 3) + im.tobytes())
-for n, f, mode in [('atlas', 'atlas.png', 'RGBA'), ('sky', 'sky.jpg', 'RGB')]:
+for n, f, mode in [('atlas', 'atlas.png', 'RGBA'), ('sky', 'sky.jpg', 'RGB'), ('char', 'char.jpg', 'RGB'), ('fabric', 'fabric_n.png', 'RGB')]:
     im = Image.open('app/src/main/assets/' + f).convert(mode)
     open('/tmp/shot/%s.raw' % n, 'wb').write(struct.pack('<iii', *im.size, len(mode)) + im.tobytes())
 PY
