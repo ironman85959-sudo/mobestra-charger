@@ -162,7 +162,7 @@ void buildNoise() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 }
 
-GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc; GLint lampLoc = 0;
+GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc; GLint lampLoc = 0, duskLoc = -1;
 GLuint postProgram = 0, dotProgram = 0;
 gfx::Target shadowMap, mirror, scene;
 int screenW = 2, screenH = 2;
@@ -192,7 +192,7 @@ void useShader(GLuint next) {
     matrixLoc = at("m"); colorLoc = at("c"); worldLoc = at("w"); detailLoc = at("k");
     palLoc = at("pal"); usePalLoc = at("usePal"); photoLoc = at("h"); wallLoc = at("u");
     lampLoc = at("lamp"); matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
-    camoLoc = at("camo"); reflOnLoc = at("reflOn"); stripeLoc = at("stripe"); glUseProgram(program); glUniform1f(stripeLoc, -1); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
+    camoLoc = at("camo"); reflOnLoc = at("reflOn"); stripeLoc = at("stripe"); glUseProgram(program); glUniform1f(stripeLoc, -1); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir"); duskLoc = at("dusk");
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
     glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5); glUniform1i(at("cityT"), 8);
@@ -291,6 +291,7 @@ void drawSky() {
     glUniform3f(glGetUniformLocation(skyProgram, "rt"), rx * t * aspect, 0, rz * t * aspect);
     glUniform3f(glGetUniformLocation(skyProgram, "up"), -rz * fy * t, (rz * fx - rx * fz) * t * flip, rx * fy * t);
     glUniform1f(glGetUniformLocation(skyProgram, "rain"), raining);
+    glUniform1f(glGetUniformLocation(skyProgram, "dusk"), game.raceMode ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, skyTex);
     glDisable(GL_DEPTH_TEST);
@@ -1023,6 +1024,47 @@ void concept(const Vehicle& v, unsigned paint = 0xB00A12) {
     glUniform1i(matLoc, gfx::PLAIN);
 }
 
+// Japan map: torii, pagoda, Fuji, sakura, lantern aur girti pankhudiyan
+void japanScene() {
+    surface(-1); glUniform1i(matLoc, gfx::PLAIN); glUniform1f(detailLoc, 0.15f);
+    const unsigned red = 0xC8261C, dark = 0x24242C, stone = 0x8C8A84, pink[3] = {0xFF8FC0, 0xF56AA8, 0xFFB7D5};
+    for (float side : {-1.0f, 1.0f}) {  // sadak ke upar do torii
+        const float x = side * 79;
+        for (float p : {-13.6f, 13.6f}) { cylinder(x + p, 0, 0, 0.6f, 11, red); cylinder(x + p, 0, 0, 0.8f, 0.9f, dark); }
+        box(x, 9.2f, 0, 29, 0.8f, 0.7f, red); box(x, 11.2f, 0, 32, 0.8f, 1.1f, red); box(x, 11.8f, 0, 34, 0.45f, 1.4f, dark);
+    }
+    for (int f = 0; f < 5; f++) {  // paanch manzil pagoda
+        const float y = f * 3.6f, w = 9.0f - f * 1.1f;
+        box(-40, y + 1.3f, -20, w * 0.7f, 2.6f, w * 0.7f, red);
+        box(-40, y + 1.4f, -20, w * 0.72f, 0.9f, w * 0.4f, 0xFFD27A); box(-40, y + 1.4f, -20, w * 0.4f, 0.9f, w * 0.72f, 0xFFD27A);
+        box(-40, y + 2.85f, -20, w * 1.3f, 0.35f, w * 1.3f, dark); box(-40, y + 3.25f, -20, w, 0.45f, w, dark);
+    }
+    cylinder(-40, 18, -20, 0.18f, 5, 0xD9A63A);
+    for (int i = 0; i < 16; i++) {  // Fuji: upar barf
+        const float w = 190 - i * 11.0f;
+        for (float turn : {0.0f, 0.785f}) box(20, i * 4.0f + 2, -235, w * 0.8f, 4, w * 0.8f, i > 10 ? 0xF2EEF4 : 0x4B4468, turn);
+    }
+    for (int i = 0; i < 28; i++) {  // sakura: track ke bahar aur andar
+        const float t = i * 6.2831853f / 28 + 0.11f, in = i % 4 == 0 ? 0.62f : 1.0f;
+        const float x = 100 * in * std::cos(t), z = 66 * in * std::sin(t);
+        cylinder(x, 0, z, 0.35f, 3.2f, 0x4A2E26);
+        for (int k = 0; k < 9; k++) {
+            const float a = k * 2.4f, r = k ? 1.9f : 0.0f, s = k ? 2.0f : 3.0f;
+            box(x + std::cos(a) * r, 3.8f + (k % 3) * 0.8f, z + std::sin(a) * r, s, s * 0.7f, s, pink[(i + k) % 3], a);
+        }
+    }
+    for (int i = 0; i < 18; i++) {  // patthar ke lantern
+        const float t = i * 6.2831853f / 18, x = 61 * std::cos(t), z = 27.5f * std::sin(t);
+        box(x, 0.7f, z, 0.35f, 1.4f, 0.35f, stone); box(x, 1.65f, z, 0.8f, 0.55f, 0.8f, 0xFFC45A); box(x, 2.05f, z, 1.2f, 0.25f, 1.2f, stone);
+    }
+    if (!game.cars.empty() && pass == 0)  // pankhudiyan gaadi ke aas-paas
+        for (int i = 0; i < 90; i++) {
+            const float fall = std::fmod(seconds() * 0.9f + i * 0.37f, 6.0f);
+            box(game.cars[0].x + std::fmod(i * 7.31f, 30.0f) - 15 + std::sin(seconds() + i) * 0.6f, 6 - fall,
+                game.cars[0].z + std::fmod(i * 4.17f, 30.0f) - 15, 0.09f, 0.02f, 0.07f, pink[i % 3], seconds() * 2 + i);
+        }
+}
+
 void raceScene() {
     drawSky();
     glUseProgram(program);
@@ -1052,6 +1094,7 @@ void raceScene() {
     for (int i = 0; i < 12; i++) box(68.0f + i * 2, 0.06f, 2.6f, 1.0f, 0.01f, 1.0f, i % 2 ? 0x101010 : 0xF4F4F4);  // start line
     for (float x : {66.5f, 91.5f}) box(x, 4.5f, 14, 0.5f, 9, 0.5f, 0x30343A);
     box(79, 9.2f, 14, 26, 1.2f, 0.5f, 0xFFB020);
+    japanScene();
     const unsigned paints[4] = {0xB00A12, 0x0B3C9C, 0xE8A200, 0x1F7A45};
     for (size_t i = 0; i < game.cars.size(); i++) concept(game.cars[i], paints[i % 4]);
 }
@@ -1262,6 +1305,7 @@ void draw() {
     glUseProgram(program);
     glUniform1f(timeLoc, seconds());
     glUniform1f(rainLoc, raining);
+    glUniform1f(duskLoc, game.raceMode ? 1.0f : 0.0f);
     glUniform1f(wetLoc, game.raceMode ? 1.0f : wetness);
     glUniform3fv(sunLoc, 1, gfx::SUN);
     glUniform2f(screenLoc, w, h);

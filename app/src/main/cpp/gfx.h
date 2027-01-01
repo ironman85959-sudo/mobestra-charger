@@ -71,10 +71,19 @@ in vec3 v, P, N, L; uniform float stripe; in vec2 at; in float depthW; flat in i
 out vec4 frag;
 
 float noise(vec2 q) { return texture(noiseT, q).r; }
+vec3 dusky(vec3 s, vec3 d) {  // Japan sunset: narangi kinara, gehra neela upar, dhalta sooraj
+  float cloud = dot(s, vec3(0.33));
+  vec3 t = mix(vec3(1.0, 0.46, 0.16), vec3(0.07, 0.15, 0.42), smoothstep(0.02, 0.5, d.y));
+  t *= 0.55 + 0.85 * cloud;
+  float a = max(dot(normalize(d), normalize(vec3(0.377, 0.11, -0.553))), 0.0);
+  return t + vec3(1.0, 0.72, 0.3) * (pow(a, 900.0) * 2.0 + pow(a, 14.0) * 0.45);
+}
+uniform float dusk;
 vec3 sky(vec3 d, float blur) {
   vec2 uv = vec2(atan(d.x, -d.z) * 0.15915 + 0.5, clamp(1.0 - asin(clamp(d.y, 0.0, 1.0)) * 0.63662, 0.01, 0.975));
   vec3 s = textureLod(envT, uv, blur).rgb;
   if (d.y < 0.0) s = mix(s, vec3(0.22, 0.21, 0.19), clamp(-d.y * 5.0, 0.0, 1.0));
+  if (dusk > 0.5) s = dusky(s, d);
   return mix(s, vec3(dot(s, vec3(0.33))) * 0.62, rain);
 }
 // height ke farq se normal (Mikkelsen)
@@ -211,6 +220,7 @@ void main() {
   float sun = max(dot(n, sunDir), 0.0) * (0.18 + 0.82 * shadow(normalize(N))) * (1.0 - 0.8 * rain);
   vec3 ambient = mix(vec3(0.30, 0.27, 0.23), vec3(0.52, 0.60, 0.74), n.y * 0.5 + 0.5) * mix(1.0, 0.8, rain);
   vec3 col = albedo * (ambient * (mat == 9 ? 1.3 : 1.0) + lamp * vec3(1.0, 0.88, 0.68) + vec3(1.02, 0.90, 0.70) * sun);
+  if (dusk > 0.5) col *= mix(vec3(0.82, 0.76, 1.0), vec3(1.4, 0.96, 0.66), clamp(sun * 1.6, 0.0, 1.0));
   vec3 H = normalize(sunDir + V);
   col += vec3(1.0, 0.9, 0.75) * pow(max(dot(n, H), 0.0), mix(12.0, 160.0, gloss)) * gloss * sun;
   if (mirror > 0.001) col = mix(col, sky(reflect(-V, n), rough), mirror);
@@ -317,13 +327,21 @@ void main(){
 const char* const SCREEN_VS = R"(#version 300 es
 out vec2 uv; void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); })";
 const char* const SKY_FS = R"(#version 300 es
-precision highp float; uniform sampler2D t; uniform vec3 fw, rt, up; uniform float rain, time; in vec2 uv; out vec4 frag;
+precision highp float; uniform sampler2D t; uniform vec3 fw, rt, up; uniform float rain, time, dusk; in vec2 uv; out vec4 frag;
+vec3 dusky(vec3 s, vec3 d) {  // Japan sunset: narangi kinara, gehra neela upar, dhalta sooraj
+  float cloud = dot(s, vec3(0.33));
+  vec3 t = mix(vec3(1.0, 0.46, 0.16), vec3(0.07, 0.15, 0.42), smoothstep(0.02, 0.5, d.y));
+  t *= 0.55 + 0.85 * cloud;
+  float a = max(dot(normalize(d), normalize(vec3(0.377, 0.11, -0.553))), 0.0);
+  return t + vec3(1.0, 0.72, 0.3) * (pow(a, 900.0) * 2.0 + pow(a, 14.0) * 0.45);
+}
 void main(){
   vec3 d = normalize(fw + rt * (uv.x * 2.0 - 1.0) + up * (uv.y * 2.0 - 1.0));
   vec2 q = vec2(atan(d.x, -d.z) * 0.15915 + 0.5, clamp(1.0 - asin(clamp(d.y, 0.0, 1.0)) * 0.63662, 0.01, 0.975));
   // textureLod: atan ke jod par lakeer na aaye
   vec3 s = textureLod(t, q, 0.0).rgb;
   s = mix(s, textureLod(t, vec2(q.x, 0.97), 5.0).rgb, clamp(1.0 - d.y * 9.0, 0.0, 1.0));
+  if (dusk > 0.5) s = dusky(s, d);
   s = mix(s, vec3(dot(s, vec3(0.33))) * 0.6, rain);
   frag = vec4(s, 1.0);
 })";
