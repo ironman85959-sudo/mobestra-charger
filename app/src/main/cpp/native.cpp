@@ -13,6 +13,7 @@
 #include "game.h"
 #include "gfx.h"
 #include "car_data.h"
+#include "japan_data.h"
 #include "city_mesh.h"
 #include "net.h"
 
@@ -1044,15 +1045,19 @@ void japanScene() {
         const float w = 190 - i * 11.0f;
         for (float turn : {0.0f, 0.785f}) box(20, i * 4.0f + 2, -235, w * 0.8f, 4, w * 0.8f, i > 10 ? 0xF2EEF4 : 0x4B4468, turn);
     }
-    for (int i = 0; i < 28; i++) {  // sakura: track ke bahar aur andar
-        const float t = i * 6.2831853f / 28 + 0.11f, in = i % 4 == 0 ? 0.62f : 1.0f;
-        const float x = 100 * in * std::cos(t), z = 66 * in * std::sin(t);
-        cylinder(x, 0, z, 0.35f, 3.2f, 0x4A2E26);
-        for (int k = 0; k < 9; k++) {
-            const float a = k * 2.4f, r = k ? 1.9f : 0.0f, s = k ? 2.0f : 3.0f;
-            box(x + std::cos(a) * r, 3.8f + (k % 3) * 0.8f, z + std::sin(a) * r, s, s * 0.7f, s, pink[(i + k) % 3], a);
-        }
+    for (int i = 0; i < 44; i++) {  // asli sakura model: track ke bahar aur andar
+        const float t = i * 6.2831853f / 44 + 0.07f, in = i % 4 == 0 ? 0.42f : i % 2 ? 1.08f : 0.99f;
+        const float k = 1.0f + (i % 3) * 0.2f;
+        model(JAPAN_AT, 101 * in * std::cos(t), 0, 67 * in * std::sin(t), i * 1.9f, k, k, k, 0xFFB4B8);
     }
+    for (int i = 0; i < 7; i++) model(JAPAN_AT + 2, -180.0f + i * 62, -1, -205.0f + (i % 2) * 14, 0, 11, 9 + (i % 3) * 3, 8, 0x8A78B0);  // door pahaad
+    for (int i = 0; i < 420; i++) {  // ghaas aur phool: camera ke paas hi banao
+        const float t = i * 2.39996f, r = 0.2f + (i % 97) / 97.0f;
+        const float x = (i % 2 ? 100 + r * 26 : 20 + r * 40) * std::cos(t), z = (i % 2 ? 66 + r * 22 : 10 + r * 17) * std::sin(t);
+        if (std::fabs(x - eye[0]) < 45 && std::fabs(z - eye[2]) < 45 && (std::fabs(x) > 22 || std::fabs(z) > 12))
+            model(PROPS_AT + (i % 9 ? GRASS : FLOWER), x, 0, z, t, 1.6f, 1.6f, 1.6f);
+    }
+    for (float side : {-1.0f, 1.0f}) model(JAPAN_AT + 1, side * 38, 0, 28.0f * side, 0, 1.3f, 2.6f, 1.6f, 0xFF7060);  // andar ke Japanese gate
     for (int i = 0; i < 18; i++) {  // patthar ke lantern
         const float t = i * 6.2831853f / 18, x = 61 * std::cos(t), z = 27.5f * std::sin(t);
         box(x, 0.7f, z, 0.35f, 1.4f, 0.35f, stone); box(x, 1.65f, z, 0.8f, 0.55f, 0.8f, 0xFFC45A); box(x, 2.05f, z, 1.2f, 0.25f, 1.2f, stone);
@@ -1075,7 +1080,7 @@ void raceScene() {
     surface(-1); glUniform1f(usePalLoc, 0); glUniform1f(stripeLoc, -1); glUniform1f(detailLoc, 0.6f);
     if (pass != 1) {  // ghaas (beech me talab ki jagah) aur paani
         glUniform1i(matLoc, gfx::GRASSLAND);
-        for (float s : {-1.0f, 1.0f}) { box(0, -1.5f, s * 110, 360, 3, 200, 0x55663A); box(s * 100, -1.5f, 0, 160, 3, 20, 0x55663A); }
+        for (float s : {-1.0f, 1.0f}) { box(0, -1.5f, s * 110, 360, 3, 200, 0x2C5A34); box(s * 100, -1.5f, 0, 160, 3, 20, 0x2C5A34); }
         if (pass == 0) { glUniform1i(matLoc, gfx::WATER); box(0, -0.55f, 0, 40, 0.5f, 20, 0xFFFFFF); }
     }
     for (int i = 0; i < 72; i++) {
@@ -1087,7 +1092,7 @@ void raceScene() {
         box(93 * c, 0.5f, 59 * s, 0.6f, 1.0f, 8.4f, i % 2 ? 0xD8202C : 0xF0F0F0, std::atan2(-93 * s, 59 * c));
         box(65 * c, 0.3f, 31 * s, 0.5f, 0.6f, 6.2f, i % 2 ? 0xD8202C : 0xF0F0F0, std::atan2(-65 * s, 31 * c));
         glUniform1i(matLoc, gfx::PLAIN); glUniform1f(detailLoc, 0.15f);
-        if (i % 3 == 0) model(PROPS_AT + (i % 2 ? PINE : TREE_A), 106 * c, 0, 72 * s, t);
+        if (i % 3 == 0) model(PROPS_AT + PINE, 118 * c, 0, 82 * s, t);
         if (i % 9 == 4) for (int k = 0; k < 3; k++) box(99 * c, 1 + k * 1.6f, 65 * s, 2.0f + k * 1.4f, 1.6f, 9, k % 2 ? 0x2A5AA8 : 0xC8CCD2, std::atan2(-99 * s, 65 * c));
     }
     glUniform1i(matLoc, gfx::PLAIN);

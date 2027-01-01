@@ -18,3 +18,6 @@
 - SMG, sniper, chaaku aur scope: Quaternius Ultimate Gun Pack (tools/make_guns.py -> app/src/main/assets/guns.bin)
 
 - `app/src/main/assets/city.webp`: project owner ki di hui reference sheets se kaati gayi textures (`tools/make_city.py`).
+
+## Japan map
+- Sakura, gate aur pahaad: Polygonal Mind models, CC0, github.com/ToxSam/cc0-models-Polygonal-Mind (`tools/add_japan.py`)
