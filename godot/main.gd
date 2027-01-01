@@ -89,6 +89,9 @@ func sky_and_light() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 90.0
 	add_child(sun)
+	var fx = load("res://effects.gd").new()
+	fx.setup(e, sun)
+	add_child(fx)
 	var probe := ReflectionProbe.new()
 	probe.size = Vector3(240, 60, 170)
 	probe.position.y = 4
