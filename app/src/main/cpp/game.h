@@ -6,6 +6,7 @@
 #include <random>
 #include <vector>
 #include "world.h"
+#include "vehicle.h"
 
 struct Soldier {
     float x, z, hp, angle = 0, cool = 1; bool moving = false; float vx = 0, vz = 0; int skin = 0, stance = 0; float flash = 0;
@@ -96,7 +97,39 @@ struct Game {
 
     int botsAlive() const { return static_cast<int>(std::count_if(bots.begin(), bots.end(), [](const Soldier& b) { return b.hp > 0; })); }
 
+    std::vector<Vehicle> cars;
+    int driving = -1;
+
+    // PICK se baitho / utro; baithe ho to joystick = gaadi
+    void vehicles(float dt) {
+        if (pickUp.exchange(false)) {
+            if (driving >= 0) {
+                Vehicle& v = cars[driving];
+                for (float side : {2.0f, -2.0f, 3.5f, -3.5f}) {
+                    const float x = v.x + std::cos(v.heading) * side, z = v.z - std::sin(v.heading) * side;
+                    if (!inWall(x, z, 0.4f)) { me.x = x; me.z = z; driving = -1; v.speed = 0; stance = 0; break; }
+                }
+            } else {
+                int found = -1;
+                for (size_t i = 0; i < cars.size(); i++)
+                    if (cars[i].hp > 0 && std::hypot(cars[i].x - me.x, cars[i].z - me.z) < 3) found = static_cast<int>(i);
+                if (found >= 0) { driving = found; stance = 0; healing = 0; me.reload = 0; }
+                else pickUp = true;  // gaadi paas nahi, loot uthao
+            }
+        }
+        if (driving < 0) return;
+        Vehicle& v = cars[driving];
+        // joystick duniya ki disha me aata hai; camera ke hisaab se wapas throttle / steer banao
+        const float yaw = aim, wx = moveX, wz = moveZ, before = v.hp;
+        v.drive(dt, std::sin(yaw) * wx + std::cos(yaw) * wz, -std::cos(yaw) * wx + std::sin(yaw) * wz, firing, stance == 1,
+                [&](float x, float z) { return std::hypot(x, z) > PRACTICE_MAP || inWall(x, z, 0.9f); });
+        me.x = v.x; me.z = v.z;
+        if (v.hp <= 0 && before > 0) { me.hp -= 40; v.speed = 0; }  // dhamaka
+    }
+
     void reset() {
+        cars = {{3, -7, 3.14159f, 0}, {3, 8, 0, 1}};
+        driving = -1;
         me = {0, 0, 100};
         bag = Arsenal{};
         wantSlot = -1;
@@ -114,6 +147,10 @@ struct Game {
 
     void move(Soldier& u, float dx, float dz) {
         float x = u.x, z = u.z;
+        for (const auto& v : cars) {  // khadi gaadi ke aar-paar mat jao
+            const float now = std::hypot(u.x - v.x, u.z - v.z), next = std::hypot(u.x + dx - v.x, u.z + dz - v.z);
+            if (next < 1.5f && next < now) { u.moving = false; return; }
+        }
         if (std::hypot(u.x + dx, u.z) < PRACTICE_MAP && !inWall(u.x + dx, u.z, 0.4f)) u.x += dx;
         if (std::hypot(u.x, u.z + dz) < PRACTICE_MAP && !inWall(u.x, u.z + dz, 0.4f)) u.z += dz;
         u.moving = u.x != x || u.z != z;
@@ -184,6 +221,10 @@ struct Game {
         medsShown = meds;
         healShown = healing > 0 ? static_cast<int>((1 - healing / 3) * 100) + 1 : 0;
         myX = me.x; myZ = me.z;
+        if (driving >= 0) {  // bandook wale dibbe me: fuel % aur raftaar km/h
+            ammoShown = static_cast<int>(cars[driving].fuel);
+            reserveShown = static_cast<int>(std::fabs(cars[driving].speed) * 3.6f);
+        }
     }
 
     static void tick(Soldier& u, float dt) {
@@ -197,14 +238,15 @@ struct Game {
         if (restart.exchange(false)) { reset(); state = PLAYING; publish(); }
         if (state != PLAYING) return;
 
+        vehicles(dt);
         float mx = moveX, mz = moveZ, len = std::hypot(mx, mz);
         me.moving = false; me.vx = me.vz = 0;
-        if (len > 0.1f) {
+        if (len > 0.1f && driving < 0) {
             float k = 8 * dt / std::max(1.0f, len) * (healing > 0 ? 0.4f : SPEED[me.stance]);
             move(me, mx * k, mz * k);
         }
         me.angle = aim;
-        me.stance = std::max(0, std::min(2, stance.load()));
+        me.stance = driving >= 0 ? 0 : std::max(0, std::min(2, stance.load()));
         tick(me, dt);
         if (jumpNow.exchange(false) && me.jump <= 0 && me.stance == 0 && healing <= 0) me.jump = JUMP_TIME;
         if (useMed.exchange(false) && healing <= 0 && meds > 0 && me.hp < 100) healing = 3;
@@ -242,7 +284,7 @@ struct Game {
             }
         } else if (!blade && (asked || bag.clip[slot] == 0) && bag.clip[slot] < MAG[gun] && bag.ammo[kind] > 0) me.reload = RELOAD_TIME[gun];
 
-        if (firing && healing <= 0 && me.reload <= 0 && me.cool <= 0 && (blade || bag.clip[slot] > 0)) {
+        if (driving < 0 && firing && healing <= 0 && me.reload <= 0 && me.cool <= 0 && (blade || bag.clip[slot] > 0)) {
             me.flash = 0.1f;
             const Weapon& w = WEAPONS[gun];
             // bahut halki aim madad: sirf daayein-bayein, oonchai khud sadhni hai

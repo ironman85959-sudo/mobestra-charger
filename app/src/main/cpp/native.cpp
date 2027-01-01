@@ -173,7 +173,7 @@ std::vector<std::array<float, 4>> bounds;
 int gunsAt = 0;  // guns.bin ke mesh: SMG, sniper, chaaku, scope x3
 size_t gunModel(int gun) { return gun <= SHOTGUN ? GUN_PISTOL + gun : gunsAt + gun - G_SMG; }  // har mesh ka gola: beech x y z, naap
 float planes[6][4];                        // camera ke bahar wali cheezein mat banao
-int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0;
+int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0, hyperBodyId = 0, hyperGlassId = 0;
 int pass = 0;  // 0 asli, 1 shadow, 2 parchhai
 float raining = 0, wetness = 0;
 
@@ -244,11 +244,12 @@ void setupGl() {
     // sky.jpg ke mipmap (environment map) Kotlin banata hai
     // code se bane mesh models ke peeche jodo (context dobara bane to na doharayein)
     static size_t loaded = 0;
-    if (!loaded || meshData.size() < loaded + 4) {
+    if (!loaded || meshData.size() < loaded + 6) {
         loaded = meshData.size();
-        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains()}) meshData.push_back(m.bytes);
+        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains(), gfx::hyperBody(), gfx::hyperGlass()}) meshData.push_back(m.bytes);
     }
     carBodyId = loaded; carGlassId = loaded + 1; wheelId = loaded + 2; mountainId = loaded + 3;
+    hyperBodyId = loaded + 4; hyperGlassId = loaded + 5;
     // purane ped-ghaas ki jagah code se bane
     meshData[PROPS_AT + TREE_A] = gfx::broadTree(11, 6.5f, 2.6f, 0xD8E8B8).bytes;
     meshData[PROPS_AT + TREE_B] = gfx::broadTree(29, 7.8f, 2.2f, 0xF0E8A8).bytes;
@@ -997,12 +998,43 @@ void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned m
     soldier({u.x, jumpHeight(u.jump), u.z, angle, skin, weapon, u.moving ? u.vx : 0, u.moving ? u.vz : 0, marker, u.stance, u.flash > 0, action, progress});
 }
 
+void vehicle(const Vehicle& v) {
+    const float a = v.heading, sa = std::sin(a), ca = std::cos(a), nose = v.kind == 0 ? 2.32f : 2.22f;
+    auto at = [&](float side, float along, float& x, float& z) { x = v.x + ca * side + sa * along; z = v.z - sa * side + ca * along; };
+    float x, z;
+    surface(-1);
+    glUniform1f(detailLoc, 0);
+    glUniform1i(matLoc, gfx::PAINT);
+    const unsigned paint = v.hp <= 0 ? 0x17130F : v.kind == 0 ? 0xE8A200 : 0x0B3C9C;
+    model(v.kind == 0 ? hyperBodyId : carBodyId, v.x, 0, v.z, a, 1, 1, 1, paint);
+    glUniform1i(matLoc, gfx::GLASS);
+    model(v.kind == 0 ? hyperGlassId : carGlassId, v.x, 0, v.z, a);
+    glUniform1i(matLoc, gfx::PAINT);
+    for (float side : {-0.95f, 0.95f})
+        for (float along : {-1.45f, 1.45f}) { at(side, along, x, z); model(wheelId, x, 0.38f, z, a); }
+    for (float side : {-0.65f, 0.65f}) {
+        at(side, nose, x, z);
+        box(x, v.kind == 0 ? 0.42f : 0.66f, z, 0.4f, 0.09f, 0.08f, 0xFFF8DC, a);
+        at(side, -2.25f, x, z);
+        box(x, 0.72f, z, v.braking ? 0.5f : 0.34f, v.braking ? 0.18f : 0.1f, 0.08f, v.braking ? 0xFF2020 : 0x8A1018, a);
+        if (v.boosting) { at(side * 0.5f, -2.6f, x, z); box(x, 0.42f, z, 0.18f, 0.18f, 0.7f, 0x40C8FF, a); }
+    }
+    if (v.kind == 1) {  // sedan: carbon lip spoiler aur neeche ka splitter
+        at(0, -2.08f, x, z); box(x, 1.04f, z, 1.7f, 0.07f, 0.3f, 0x15161A, a);
+        at(0, 2.2f, x, z); box(x, 0.3f, z, 1.9f, 0.08f, 0.25f, 0x15161A, a);
+    }
+    glUniform1i(matLoc, gfx::PLAIN);
+}
+
 void drawPractice() {
     const float px = game.me.x, pz = game.me.z;
     setCamera(px, jumpHeight(game.me.jump), pz, game.aim, game.pitch, game.me.stance, indoors(game.houses, px, pz), houseWalls(game.houses, px, pz));
+    if (game.driving >= 0)  // gaadi ke peeche wala camera
+        setCamera(px, 0.5f, pz, game.cars[game.driving].heading, -0.1f, 0, false, houseWalls(game.houses, px, pz));
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
+    for (const auto& v : game.cars) vehicle(v);
     for (const auto& l : game.loot) item(l);
-    if (!scoped) drawSoldier(game.me, game.bag.weapon(), game.skin, game.me.angle, 0xFFD23F);
+    if (!scoped && game.driving < 0) drawSoldier(game.me, game.bag.weapon(), game.skin, game.me.angle, 0xFFD23F);
     for (const auto& b : game.bots) drawSoldier(b, PISTOL, b.skin, b.angle, 0);
     for (const auto& k : game.shots) bullet(k.x, k.y, k.z, std::atan2(k.vx, k.vz), k.mine);
     if (pass == 0 && !game.hits.empty()) {

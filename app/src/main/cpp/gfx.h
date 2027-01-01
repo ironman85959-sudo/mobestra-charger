@@ -469,6 +469,25 @@ inline Mesh wheel() {  // x dhuri, aadha naap 0.38
     }
     return m;
 }
+// apni design: neechi, nukili hypercar aur spoiler wali sedan
+inline Mesh hyperBody() {
+    Mesh m;
+    const float body[][2] = {{-2.15f, 0.28f}, {-2.25f, 0.8f}, {-1.9f, 0.9f}, {-0.9f, 0.86f}, {0.7f, 0.74f}, {1.8f, 0.55f}, {2.35f, 0.34f}, {2.2f, 0.24f}};
+    extrude(m, body, 8, 1.06f, 0.14f, 0xFFFFFF);
+    const float roof[][2] = {{-0.75f, 1.17f}, {-0.1f, 1.17f}, {-0.2f, 1.22f}, {-0.7f, 1.22f}};
+    extrude(m, roof, 4, 0.66f, 0.04f, 0xFFFFFF);
+    const float wing[][2] = {{-2.3f, 1.08f}, {-1.9f, 1.1f}, {-1.92f, 1.16f}, {-2.32f, 1.14f}};
+    extrude(m, wing, 4, 1.04f, 0.0f, 0x15161A);  // carbon spoiler
+    const float lip[][2] = {{1.9f, 0.18f}, {2.4f, 0.2f}, {2.4f, 0.27f}, {1.9f, 0.27f}};
+    extrude(m, lip, 4, 1.1f, 0.0f, 0x15161A);
+    return m;
+}
+inline Mesh hyperGlass() {
+    Mesh m;
+    const float glass[][2] = {{-1.45f, 0.87f}, {0.75f, 0.74f}, {-0.1f, 1.18f}, {-0.75f, 1.18f}};
+    extrude(m, glass, 4, 0.8f, 0.16f, 0x0A1218);
+    return m;
+}
 // shehar ke chaaron taraf pahaad, upar barf; naap 1 = andar ki seema
 inline Mesh mountains() {
     Mesh m;
