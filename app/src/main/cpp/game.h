@@ -131,8 +131,47 @@ struct Game {
         if (v.hp <= 0 && before > 0) { me.hp -= 40; v.speed = 0; }  // dhamaka
     }
 
+    // ---------- race map: andaakaar track, city se alag ----------
+    std::atomic<bool> raceMode{false};
+    float lapTurn = 0, lastAngle = 0;
+    static bool offTrack(float x, float z) {
+        const float out = x * x / (92.0f * 92) + z * z / (58.0f * 58), in = x * x / (66.0f * 66) + z * z / (32.0f * 32);
+        return out > 1 || in < 1;
+    }
+    void raceStart() {
+        cars = {{79, 0, 0, 4}, {84, 5, 0, 4}, {74, 5, 0, 4}, {84, -6, 0, 4}};
+        driving = 0; lapTurn = 0; lastAngle = 0; me = {79, 0, 100};
+        bots.clear(); loot.clear(); shots.clear(); hits.clear();
+    }
+    void race(float dt) {
+        const float yaw = aim, wx = moveX, wz = moveZ;
+        for (size_t i = 0; i < cars.size(); i++) {
+            Vehicle& v = cars[i];
+            float gas = std::sin(yaw) * wx + std::cos(yaw) * wz, steer = -std::cos(yaw) * wx + std::sin(yaw) * wz;
+            bool boost = firing, hand = stance == 1;
+            if (i > 0) {  // saamne wale: track ke beech ka peecha karte hain
+                const float lane = i == 2 ? -5.0f : 5.0f, t = std::atan2(v.z / 45, v.x / 79) + 0.18f;
+                const float want = std::atan2((79 + lane) * std::cos(t) - v.x, (45 + lane) * std::sin(t) - v.z);
+                steer = std::max(-1.0f, std::min(1.0f, -std::remainder(want - v.heading, 6.2831853f) * 2.5f));
+                gas = 0.62f + i * 0.07f; boost = false; hand = false; v.fuel = 100;
+            }
+            v.drive(dt, gas, steer, boost, hand, [&](float x, float z) {
+                for (const auto& o : cars)
+                    if (&o != &v && std::hypot(x - o.x, z - o.z) < 1.7f) return true;
+                return offTrack(x, z);
+            });
+        }
+        me.x = cars[0].x; me.z = cars[0].z; me.hp = std::max(1.0f, cars[0].hp);
+        const float angle = std::atan2(me.z / 45, me.x / 79);
+        lapTurn += std::remainder(angle - lastAngle, 6.2831853f); lastAngle = angle;
+        pickUp = false; useMed = false; jumpNow = false; reloadNow = false;
+        if (lapTurn >= 3 * 6.2831853f) state = WON;
+        publish();
+        radiusShown = 999; botsShown = std::min(3, 1 + static_cast<int>(std::max(0.0f, lapTurn) / 6.2831853f));  // lap
+    }
+
     void reset() {
-        cars = {{3, -7, 3.14159f, 0}, {3, 8, 0, 1}, {-3, -20, 0, 2}, {-9, 3, 1.5708f, 3}, {11, -3, -1.5708f, 0}, {-18, -3, 1.5708f, 2}};
+        cars = {{3, -7, 3.14159f, 4}, {3, 8, 0, 1}, {-3, -20, 0, 2}, {-9, 3, 1.5708f, 3}, {11, -3, -1.5708f, 0}, {-18, -3, 1.5708f, 2}};
         driving = -1;
         me = {0, 0, 100};
         bag = Arsenal{};
@@ -239,8 +278,9 @@ struct Game {
     }
 
     void update(float dt) {
-        if (restart.exchange(false)) { reset(); state = PLAYING; publish(); }
+        if (restart.exchange(false)) { reset(); if (raceMode) raceStart(); state = PLAYING; publish(); }
         if (state != PLAYING) return;
+        if (raceMode) { race(dt); return; }
 
         vehicles(dt);
         float mx = moveX, mz = moveZ, len = std::hypot(mx, mz);

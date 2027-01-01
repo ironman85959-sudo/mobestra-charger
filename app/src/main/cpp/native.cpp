@@ -12,6 +12,7 @@
 #include "anim_data.h"
 #include "game.h"
 #include "gfx.h"
+#include "car_data.h"
 #include "city_mesh.h"
 #include "net.h"
 
@@ -1001,8 +1002,62 @@ void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned m
     soldier({u.x, jumpHeight(u.jump), u.z, angle, skin, weapon, u.moving ? u.vx : 0, u.moving ? u.vz : 0, marker, u.stance, u.flash > 0, action, progress});
 }
 
+// asli high-poly concept car (Khronos, CC BY 4.0)
+void concept(const Vehicle& v, unsigned paint = 0xB00A12) {
+    surface(-1); glUniform1f(detailLoc, 0); glUniform1f(stripeLoc, -1);
+    const Mat body = multiply(placed(v.x, 0, v.z, 1, 1, 1, v.heading), pitched(0, 0, 0, v.pitch));
+    const unsigned tint[3] = {v.hp <= 0 ? 0x17130F : paint, 0xFFFFFF, 0xFFFFFF};
+    const int mats[3] = {gfx::PAINT, gfx::PAINT, gfx::GLASS};
+    for (int p = 0; p < 3; p++) { glUniform1i(matLoc, mats[p]); model(CONCEPT_AT + p, 0, 0, 0, 0, 1, 1, 1, tint[p], &body); }
+    glUniform1i(matLoc, gfx::PAINT);
+    const float sa = std::sin(v.heading), ca = std::cos(v.heading);
+    for (float side : {-1.0f, 1.0f})
+        for (float along : {-1.0f, 1.0f}) {
+            const float lx = side * CONCEPT_X, lz = along * CONCEPT_Z;
+            const float turn = (side < 0 ? 3.14159265f : 0) - (along > 0 ? v.wheel * 0.45f : 0);
+            const Mat w = multiply(placed(v.x + ca * lx + sa * lz, CONCEPT_Y, v.z - sa * lx + ca * lz, 1, 1, 1, v.heading + turn), pitched(0, 0, 0, side < 0 ? -v.spin : v.spin));
+            model(CONCEPT_AT + 3, 0, 0, 0, 0, 1, 1, 1, 0xFFFFFF, &w);
+        }
+    if (v.boosting) box(v.x - sa * 2.7f, 0.45f, v.z - ca * 2.7f, 0.5f, 0.14f, 1.0f, 0x50B0FF, v.heading);
+    glUniform1i(matLoc, gfx::PLAIN);
+}
+
+void raceScene() {
+    drawSky();
+    glUseProgram(program);
+    glUniform3f(eyeLoc, eye[0], reflecting ? 2 * WATER_Y - eye[1] : eye[1], eye[2]);
+    glEnableVertexAttribArray(posLoc);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, atlasTex);
+    glActiveTexture(GL_TEXTURE0);
+    surface(-1); glUniform1f(usePalLoc, 0); glUniform1f(stripeLoc, -1); glUniform1f(detailLoc, 0.6f);
+    if (pass != 1) {  // ghaas (beech me talab ki jagah) aur paani
+        glUniform1i(matLoc, gfx::GRASSLAND);
+        for (float s : {-1.0f, 1.0f}) { box(0, -1.5f, s * 110, 360, 3, 200, 0x55663A); box(s * 100, -1.5f, 0, 160, 3, 20, 0x55663A); }
+        if (pass == 0) { glUniform1i(matLoc, gfx::WATER); box(0, -0.55f, 0, 40, 0.5f, 20, 0xFFFFFF); }
+    }
+    for (int i = 0; i < 72; i++) {
+        const float t = i * 6.2831853f / 72, c = std::cos(t), s = std::sin(t);
+        const float yaw = std::atan2(-79 * s, 45 * c);
+        glUniform1i(matLoc, gfx::ASPHALT);
+        if (pass != 1) box(79 * c, 0.02f + (i % 2) * 0.002f, 45 * s, 26, 0.04f, 8.2f, 0x3E4046, yaw);
+        glUniform1i(matLoc, gfx::CONCRETE);
+        box(93 * c, 0.5f, 59 * s, 0.6f, 1.0f, 8.4f, i % 2 ? 0xD8202C : 0xF0F0F0, std::atan2(-93 * s, 59 * c));
+        box(65 * c, 0.3f, 31 * s, 0.5f, 0.6f, 6.2f, i % 2 ? 0xD8202C : 0xF0F0F0, std::atan2(-65 * s, 31 * c));
+        glUniform1i(matLoc, gfx::PLAIN); glUniform1f(detailLoc, 0.15f);
+        if (i % 3 == 0) model(PROPS_AT + (i % 2 ? PINE : TREE_A), 106 * c, 0, 72 * s, t);
+        if (i % 9 == 4) for (int k = 0; k < 3; k++) box(99 * c, 1 + k * 1.6f, 65 * s, 2.0f + k * 1.4f, 1.6f, 9, k % 2 ? 0x2A5AA8 : 0xC8CCD2, std::atan2(-99 * s, 65 * c));
+    }
+    glUniform1i(matLoc, gfx::PLAIN);
+    for (int i = 0; i < 12; i++) box(68.0f + i * 2, 0.06f, 2.6f, 1.0f, 0.01f, 1.0f, i % 2 ? 0x101010 : 0xF4F4F4);  // start line
+    for (float x : {66.5f, 91.5f}) box(x, 4.5f, 14, 0.5f, 9, 0.5f, 0x30343A);
+    box(79, 9.2f, 14, 26, 1.2f, 0.5f, 0xFFB020);
+    const unsigned paints[4] = {0xB00A12, 0x0B3C9C, 0xE8A200, 0x1F7A45};
+    for (size_t i = 0; i < game.cars.size(); i++) concept(game.cars[i], paints[i % 4]);
+}
+
 void vehicle(const Vehicle& v) {
     const float a = v.heading, sa = std::sin(a), ca = std::cos(a);
+    if (v.kind == 4) { concept(v); return; }
     const int type = v.kind;
     const int bodies[4] = {hyperBodyId, sedanBodyId, suvId, muscleId}, glass[4] = {hyperGlassId, sedanGlassId, suvId + 1, muscleId + 1};
     const unsigned paints[4] = {0xE8A200, 0x0B3C9C, 0x2F5D3A, 0xA30F14};
@@ -1056,6 +1111,7 @@ void drawPractice() {
     setCamera(px, jumpHeight(game.me.jump), pz, game.aim, game.pitch, game.me.stance, indoors(game.houses, px, pz), houseWalls(game.houses, px, pz));
     if (game.driving >= 0)  // gaadi ke peeche wala camera
         setCamera(px, 0.5f, pz, game.cars[game.driving].heading, -0.1f, 0, false, houseWalls(game.houses, px, pz));
+    if (game.raceMode) { setCamera(px, 0.7f, pz, game.cars[0].heading, -0.12f, 0, false, {}); raceScene(); return; }
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
     for (const auto& v : game.cars)
         if (std::hypot(v.x - px, v.z - pz) < 70) vehicle(v);
@@ -1334,6 +1390,7 @@ JNI(void, drawFrame)(JNIEnv*, jobject) {
 
 JNI(void, setMove)(JNIEnv*, jobject, jfloat x, jfloat z) { game.moveX = x; game.moveZ = z; }
 JNI(void, setAim)(JNIEnv*, jobject, jfloat yaw, jfloat pitch) { game.aim = yaw; game.pitch = pitch; }
+JNI(void, setRace)(JNIEnv*, jobject, jboolean on) { game.raceMode = on != 0; }
 JNI(void, jump)(JNIEnv*, jobject) { game.jumpNow = true; }
 JNI(void, reload)(JNIEnv*, jobject) { game.reloadNow = true; }
 JNI(jint, reserve)(JNIEnv*, jobject) { return online ? netReserve.load() : game.reserveShown.load(); }

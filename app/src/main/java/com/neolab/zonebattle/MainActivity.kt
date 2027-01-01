@@ -57,6 +57,7 @@ object Native {
     external fun setFiring(on: Boolean)
     external fun setAim(yaw: Float, pitch: Float)
     external fun jump()
+    external fun setRace(on: Boolean)
     external fun reload()
     external fun reserve(): Int
     external fun reloading(): Int
@@ -610,7 +611,8 @@ class MainActivity : Activity() {
                 card.row(button("▶  QUICK MATCH", "#E89A10", "#A85F00") { net.connect("quick") })
                 card.row(button("DOSTO KA ROOM BANAO", "#0F7F72", "#0A4A52") { net.connect("create") })
                 card.row(button("ROOM CODE SE JUDO", "#1C3358", "#122039") { askCode() })
-                card.row(button("PRACTICE (offline)", "#222C40", "#141B2A") { net.damages.clear(); net.kills = 0; Native.restart(); net.show(Mode.OFFLINE) })
+                card.row(button("PRACTICE (offline)", "#222C40", "#141B2A") { net.damages.clear(); net.kills = 0; Native.setRace(false); Native.restart(); net.show(Mode.OFFLINE) })
+                card.row(button("CAR RACE (3 LAP)", "#E89A10", "#A85F00") { net.damages.clear(); net.kills = 0; Native.setRace(true); Native.restart(); net.show(Mode.OFFLINE) }, 250, 38)
                 val prefs = getPreferences(Context.MODE_PRIVATE)
                 val level = graphicsLevel(prefs)
                 card.row(button("GRAPHICS: " + GRAPHICS[level], "#222C40", "#141B2A") {

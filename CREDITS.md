@@ -4,6 +4,9 @@
 - Ghar ke tukde aur ped-patthar: Building Kit aur Nature Kit by Kenney (kenney.nl)
 - Bandookein: Ultimate Gun Pack by Quaternius (quaternius.com)
 
+## Car
+- "Car Concept" (c) Khronos Group / glTF-Sample-Assets, CC BY 4.0, https://github.com/KhronosGroup/glTF-Sample-Assets. Triangle kam karke aur rang badal kar use kiya.
+
 ## Naye assets (sab CC0)
 - Character aur animations: Quaternius "Universal Base Characters" aur "Universal Animation Library", github.com/Dallolz/moorfall-assets se
 - Ped, ghaas, jhaadi, patthar aur furniture: Quaternius "Stylized Nature MegaKit" aur "Furniture Pack", github.com/tilakpatell/tilakverse-assets se
