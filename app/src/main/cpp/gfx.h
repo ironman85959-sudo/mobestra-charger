@@ -214,6 +214,13 @@ void main() {
   vec3 H = normalize(sunDir + V);
   col += vec3(1.0, 0.9, 0.75) * pow(max(dot(n, H), 0.0), mix(12.0, 160.0, gloss)) * gloss * sun;
   if (mirror > 0.001) col = mix(col, sky(reflect(-V, n), rough), mirror);
+  if (mat == 2 && reflOn > 1.5) {  // geeli race sadak: gaadiyon ki parchhai, paani ke dhabbon me saaf
+    vec2 ripple = vec2(noise(P.xz * 0.8), noise(P.xz * 0.8 + 0.37)) - 0.5;
+    float pool = smoothstep(0.48, 0.62, noise(P.xz * 0.035));
+    vec2 q = clamp(gl_FragCoord.xy / screen + ripple * mix(0.025, 0.006, pool), 0.002, 0.998);
+    float fres = pow(1.0 - max(dot(normalize(N), V), 0.0), 3.0);
+    col = mix(col, texture(reflT, q).rgb, clamp(0.12 + pool * 0.3 + fres * 0.55, 0.0, 0.8));
+  }
   if (mat == 8) col += albedo * vec3(0.6, 0.7, 0.9) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * 0.12;
   col += vec3(1.0, 0.75, 0.4) * glow;
   // door ki cheezein hawa ke rang me; sooraj ki taraf sunehri dhundh

@@ -304,13 +304,14 @@ Mat placed(float x, float y, float z, float w, float h, float d, float angle) {
 }
 
 const float WATER_Y = -0.3f;
+float mirrorY = WATER_Y;  // race me sadak ki satah
 const Mat* lightOverride = nullptr;
 bool reflecting = false;
 
 void setMatrix(const Mat& world) {
     Mat vp = lightOverride ? *lightOverride : viewProjection;
     if (reflecting) {  // y ko paani ki satah par palto
-        const Mat flip{{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2 * WATER_Y, 0, 1}};
+        const Mat flip{{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2 * mirrorY, 0, 1}};
         vp = multiply(viewProjection, flip);
     }
     const Mat mvp = multiply(vp, world);
@@ -835,7 +836,7 @@ void scenery(float px, float pz, float size, const std::vector<Spot>& houses, co
     updatePlanes();
     drawSky();
     glUseProgram(program);
-    glUniform3f(eyeLoc, eye[0], reflecting ? 2 * WATER_Y - eye[1] : eye[1], eye[2]);
+    glUniform3f(eyeLoc, eye[0], reflecting ? 2 * mirrorY - eye[1] : eye[1], eye[2]);
     glEnableVertexAttribArray(posLoc);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, atlasTex);
@@ -1025,7 +1026,7 @@ void concept(const Vehicle& v, unsigned paint = 0xB00A12) {
 void raceScene() {
     drawSky();
     glUseProgram(program);
-    glUniform3f(eyeLoc, eye[0], reflecting ? 2 * WATER_Y - eye[1] : eye[1], eye[2]);
+    glUniform3f(eyeLoc, eye[0], reflecting ? 2 * mirrorY - eye[1] : eye[1], eye[2]);
     glEnableVertexAttribArray(posLoc);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, atlasTex);
     glActiveTexture(GL_TEXTURE0);
@@ -1261,7 +1262,7 @@ void draw() {
     glUseProgram(program);
     glUniform1f(timeLoc, seconds());
     glUniform1f(rainLoc, raining);
-    glUniform1f(wetLoc, wetness);
+    glUniform1f(wetLoc, game.raceMode ? 1.0f : wetness);
     glUniform3fv(sunLoc, 1, gfx::SUN);
     glUniform2f(screenLoc, w, h);
 
@@ -1297,17 +1298,18 @@ void draw() {
         run(1, shadowMap, -100);
         lightOverride = nullptr;
     }
-    const bool nearRiver = level >= 3 && std::fabs(eye[2] - RIVER_Z) < 70 && std::fabs(eye[0]) < 110;
+    const bool nearRiver = level >= 3 && (game.raceMode || (std::fabs(eye[2] - RIVER_Z) < 70 && std::fabs(eye[0]) < 110));
+    mirrorY = game.raceMode ? 0.045f : WATER_Y;
     glUseProgram(program);
     glUniform1f(shadowOnLoc, ultra ? 1 : 0);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, shadowMap.depth); glActiveTexture(GL_TEXTURE0);
     if (nearRiver) {  // planar reflection: paani ki satah par ulta camera
         reflecting = true;
-        run(2, mirror, WATER_Y);
+        run(2, mirror, mirrorY);
         reflecting = false;
     }
     glUseProgram(program);
-    glUniform1f(reflOnLoc, nearRiver ? 1 : 0);
+    glUniform1f(reflOnLoc, nearRiver ? (game.raceMode ? 2 : 1) : 0);
     glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, nearRiver ? mirror.color : 0); glActiveTexture(GL_TEXTURE0);
     run(0, scene, -100);
     particles(viewProjection);
