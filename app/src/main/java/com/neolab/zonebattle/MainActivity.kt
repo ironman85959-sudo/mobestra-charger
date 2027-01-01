@@ -147,6 +147,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
     var host = false
     var players = 0
     var skin = 0
+    var rewarded = false
     var places: List<Place> = PRACTICE_PLACES
     var mapSize = 105f
     var stance = 0
@@ -307,6 +308,8 @@ class Hud(context: Context, private val net: Online) : View(context) {
 
     private var scope = false
     private var lastHp = 100
+    private var seenKills = 0
+    private var bannerAt = 0L
     private var hurtAt = 0L
     private var markAt = 0L
     private var markKind = 1
@@ -371,6 +374,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
         state.heal = Native.heal()
         state.left = if (offline) Native.botCount() else Native.netAlive()
         state.kills = net.kills
+        if (net.kills > seenKills) bannerAt = now
+        seenKills = net.kills
+        state.banner = if (now - bannerAt > 2500) "" else when (net.kills) { 1 -> "PEHLA KILL!"; 2 -> "DOUBLE KILL!"; 3 -> "TRIPLE KILL!"; else -> "${net.kills} KILLS!" }
         state.zone = if (offline) Native.radius() else Native.netRadius()
         state.locked = aimLock()
         state.scope = scope
@@ -621,6 +627,12 @@ class MainActivity : Activity() {
                     Native.setQuality(next)
                     render()
                 }, 250, 38)
+                net.rewarded = false
+                val wallet = getPreferences(Context.MODE_PRIVATE)
+                val today = System.currentTimeMillis() / 86_400_000L
+                if (wallet.getLong("day", 0L) != today)
+                    wallet.edit().putLong("day", today).putInt("coins", wallet.getInt("coins", 0) + 50).apply()
+                card.row(label("Coins ${wallet.getInt("coins", 0)}  (roz +50)", 14f), 250, 0)
                 card.row(button("SETTINGS (HUD, sensitivity)", "#222C40", "#141B2A") { net.show(Mode.SETTINGS) }, 250, 38)
                 // chhoti screen par menu scroll ho jaaye
                 place(android.widget.ScrollView(this).apply { addView(card) }, Gravity.CENTER_VERTICAL or Gravity.START)
@@ -650,10 +662,22 @@ class MainActivity : Activity() {
                 card.row(button("WAPAS", "#222C40", "#141B2A") { hud.quit() })
             }
             Mode.ENDED -> {
+                val prefs = getPreferences(Context.MODE_PRIVATE)
+                val earned = net.kills * 10 + if (net.message == "VICTORY!") 100 else 20
+                if (!net.rewarded) {
+                    net.rewarded = true
+                    prefs.edit().putInt("coins", prefs.getInt("coins", 0) + earned)
+                        .putInt("matches", prefs.getInt("matches", 0) + 1)
+                        .putInt("wins", prefs.getInt("wins", 0) + if (net.message == "VICTORY!") 1 else 0)
+                        .putInt("total", prefs.getInt("total", 0) + net.kills).apply()
+                }
+                card.row(label("Kills ${net.kills}   Coins +$earned", 18f), 300, 0)
                 card.row(label(net.message, 30f, Color.parseColor("#FFB020")), 300, 0)
                 card.row(button("MENU", "#0F7F72", "#0A4A52") { hud.quit() })
             }
             Mode.SETTINGS -> {
+                val stats = getPreferences(Context.MODE_PRIVATE)
+                card.row(label("Matches ${stats.getInt("matches", 0)}  Jeet ${stats.getInt("wins", 0)}  Kills ${stats.getInt("total", 0)}", 14f), 280, 0)
                 card.row(label("SETTINGS", 20f, Color.parseColor("#FFB020")), 300, 0)
                 slider(card, "Camera sensitivity", 30, 250, Settings.look) { Settings.look = it }
                 slider(card, "Scope sensitivity", 30, 250, Settings.scope) { Settings.scope = it }

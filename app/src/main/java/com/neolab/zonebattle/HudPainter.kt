@@ -16,7 +16,7 @@ class HudState {
     var hp = 100; var gun = 0; var clip = 12; var reserve = 36; var reload = 0
     var locked = false
     var slots = (1 shl 16) or (6 shl 24); var cur = 2; var near = -1
-    var meds = 1; var heal = 0; var left = 0; var kills = 0; var zone = 85
+    var banner = ""; var meds = 1; var heal = 0; var left = 0; var kills = 0; var zone = 85
     var scope = false; var stance = 0; var firing = false; var outside = false; var hurt = false
     var marker = 0  // 0 kuch nahi, 1 lagi, 2 headshot ya kill
     var yaw = 0f; var x = 0f; var z = 0f; var mapSize = 90f
@@ -260,6 +260,7 @@ class HudPainter {
         hexagon(c, floatArrayOf(cx + s.moveX * u, cy + s.moveZ * u, u * 0.6f), 0x9927E0C4.toInt(), teal)
 
         minimap(c, s)
+        if (s.banner.isNotEmpty()) text(c, s.banner, midX, u * 3.1f, 0.6f)
         compass(c, midX, s.yaw)
         // upar daayein: kitne bache, kitne maare, zone
         for ((i, pair) in listOf("BACHE" to "${s.left}", "KILLS" to "${s.kills}", "ZONE" to "${s.zone}m").withIndex()) {
