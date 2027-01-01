@@ -16,7 +16,7 @@ class HudState {
     var hp = 100; var gun = 0; var clip = 12; var reserve = 36; var reload = 0
     var locked = false
     var slots = (1 shl 16) or (6 shl 24); var cur = 2; var near = -1
-    var banner = ""; var meds = 1; var heal = 0; var left = 0; var kills = 0; var zone = 85
+    var banner = ""; var ping = -1; var run = false; var meds = 1; var heal = 0; var left = 0; var kills = 0; var zone = 85
     var scope = false; var stance = 0; var firing = false; var outside = false; var hurt = false
     var marker = 0  // 0 kuch nahi, 1 lagi, 2 headshot ya kill
     var yaw = 0f; var x = 0f; var z = 0f; var mapSize = 90f
@@ -27,7 +27,7 @@ class HudState {
     var stickX = -1f; var stickY = -1f; var moveX = 0f; var moveZ = 0f
 }
 
-enum class Key { FIRE, SCOPE, JUMP, SIT, LIE, RELOAD, PICK, MED, SLOT1, SLOT2, SLOT3, SLOT4, EXIT }
+enum class Key { FIRE, SCOPE, JUMP, SIT, LIE, RELOAD, PICK, MED, SLOT1, SLOT2, SLOT3, SLOT4, EXIT, RUN }
 
 /** Player ne button kahan rakhe hain (n = screen ki oonchai ka dasvan hissa). */
 object HudLayout {
@@ -69,6 +69,7 @@ class HudPainter {
             Key.SLOT3 -> floatArrayOf(w / 2 + n * 0.75f, h - n * 1.3f, n * 0.62f)
             Key.SLOT4 -> floatArrayOf(w / 2 + n * 2.25f, h - n * 1.3f, n * 0.62f)
             Key.EXIT -> floatArrayOf(w - n * 0.7f, n * 0.7f, n * 0.45f)
+            Key.RUN -> floatArrayOf(n * 2.4f, h - n * 5.4f, n * 0.55f)
         }
         if (key != Key.EXIT) {
             s[0] += HudLayout.dx[key.ordinal] * n
@@ -130,6 +131,7 @@ class HudPainter {
                 c.drawCircle(x, y, r * 0.36f, paint)
                 at(-0.62f, 0f, -0.2f, 0f); at(0.2f, 0f, 0.62f, 0f); at(0f, -0.62f, 0f, -0.2f); at(0f, 0.2f, 0f, 0.62f)
             }
+            Key.RUN -> { at(-0.45f, 0.05f, 0f, -0.4f, 0.45f, 0.05f); at(-0.45f, 0.45f, 0f, 0f, 0.45f, 0.45f); at(0f, -0.4f, 0f, -0.65f) }
             Key.JUMP -> { at(-0.4f, -0.05f, 0f, -0.45f, 0.4f, -0.05f); at(-0.4f, 0.35f, 0f, -0.05f, 0.4f, 0.35f) }
             Key.SIT -> { c.drawCircle(x, y - r * 0.35f, r * 0.14f, paint); at(-0.05f, -0.12f, -0.2f, 0.2f, 0.25f, 0.2f, 0.15f, 0.55f) }
             Key.LIE -> { c.drawCircle(x + r * 0.42f, y, r * 0.14f, paint); at(-0.55f, 0.18f, 0.2f, 0.12f); at(-0.55f, 0.36f, 0.55f, 0.36f) }
@@ -257,6 +259,12 @@ class HudPainter {
         val cx = if (s.stickX >= 0) s.stickX else u * 2.4f
         val cy = if (s.stickX >= 0) s.stickY else h - u * 2.5f
         line(0x88F4F8FF.toInt(), 0.05f); c.drawCircle(cx, cy, u * 1.4f, paint)
+        if (s.run || s.moveX != 0f || s.moveZ != 0f) {  // chalte waqt lehar
+            val wave = (System.currentTimeMillis() % 700) / 700f
+            line(teal, 0.06f * (1f - wave) + 0.01f); c.drawCircle(cx, cy, u * (0.6f + wave * 0.9f), paint)
+        }
+        button(c, Key.RUN, w, h, s.run, amber)
+        if (s.ping >= 0) text(c, "PING ${s.ping} ms", w - u * 2.4f, u * 1.6f, 0.28f, if (s.ping < 150) teal else amber)
         hexagon(c, floatArrayOf(cx + s.moveX * u, cy + s.moveZ * u, u * 0.6f), 0x9927E0C4.toInt(), teal)
 
         minimap(c, s)

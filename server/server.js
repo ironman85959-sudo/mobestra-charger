@@ -376,6 +376,7 @@ function startServer(port) {
       if (!room) return;
       if (m.t === 'start') { if (room.code && !room.started && room.host === ws) room.start(); return; }
       const u = ws.unit;
+      if (m.t === 'ping') { ws.send(JSON.stringify({ t: 'pong', at: Number(m.at) || 0 })); return; }
       if (u && m.t === 'pick') { u.pick = 0.5; return; }
       if (u && m.t === 'switch') return select(u, m.s);
       if (u && m.t === 'reload') { u.wantReload = true; return; }

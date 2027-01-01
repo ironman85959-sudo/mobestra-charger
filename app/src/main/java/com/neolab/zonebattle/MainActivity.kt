@@ -213,6 +213,9 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
 
     fun select(slot: Int) { socket?.send("{\"t\":\"switch\",\"s\":$slot}") }
 
+    var ping = -1
+    fun sendPing() { socket?.send("{\"t\":\"ping\",\"at\":${System.currentTimeMillis()}}") }
+
     fun jump() { socket?.send("{\"t\":\"jump\"}") }
 
     fun reload() { socket?.send("{\"t\":\"reload\"}") }
@@ -251,6 +254,7 @@ class Online(private val surface: GLSurfaceView, private val changed: () -> Unit
                 show(Mode.ONLINE)
                 main.post(sender)
             }
+            "pong" -> ping = (System.currentTimeMillis() - m.getLong("at")).toInt()
             "hit" -> {
                 val x = m.getDouble("x").toFloat()
                 val z = m.getDouble("z").toFloat()
@@ -309,6 +313,8 @@ class Hud(context: Context, private val net: Online) : View(context) {
     private var scope = false
     private var lastHp = 100
     private var seenKills = 0
+    private var autoRun = false
+    private var pingAt = 0L
     private var bannerAt = 0L
     private var hurtAt = 0L
     private var markAt = 0L
@@ -374,6 +380,9 @@ class Hud(context: Context, private val net: Online) : View(context) {
         state.heal = Native.heal()
         state.left = if (offline) Native.botCount() else Native.netAlive()
         state.kills = net.kills
+        state.run = autoRun
+        state.ping = if (offline) -1 else net.ping
+        if (!offline && now - pingAt > 2000) { pingAt = now; net.sendPing() }
         if (net.kills > seenKills) bannerAt = now
         seenKills = net.kills
         state.banner = if (now - bannerAt > 2500) "" else when (net.kills) { 1 -> "PEHLA KILL!"; 2 -> "DOUBLE KILL!"; 3 -> "TRIPLE KILL!"; else -> "${net.kills} KILLS!" }
@@ -407,6 +416,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
 
     fun releaseAll() {
         heardGun = -1
+        autoRun = false
         stickId = -1; fireId = -1; lookId = -1; moveX = 0f; moveZ = 0f
         setScope(false)
         setStance(0)
@@ -434,6 +444,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
             val py = e.getY(i)
             when (pressed(px, py)) {
                 Key.EXIT -> { quit(); return true }
+                Key.RUN -> { autoRun = !autoRun; moveX = 0f; moveZ = if (autoRun) -1f else 0f }
                 Key.MED -> if (online) net.heal() else Native.useMed()
                 Key.PICK -> if (online) net.pick() else Native.pickUp()
                 Key.JUMP -> if (online) net.jump() else Native.jump()
@@ -450,7 +461,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
                     fireId = e.getPointerId(i)
                     if (lookId < 0) { lookId = fireId; lookX = px; lookY = py }
                 }
-                null -> if (px < width / 2) { stickId = e.getPointerId(i); stickX = px; stickY = py }
+                null -> if (px < width / 2) { autoRun = false; stickId = e.getPointerId(i); stickX = px; stickY = py }
                         else { lookId = e.getPointerId(i); lookX = px; lookY = py }
             }
         }
@@ -475,7 +486,7 @@ class Hud(context: Context, private val net: Online) : View(context) {
         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP || a == MotionEvent.ACTION_CANCEL) {
             val id = e.getPointerId(i)
             val all = a != MotionEvent.ACTION_POINTER_UP
-            if (all || id == stickId) { stickId = -1; moveX = 0f; moveZ = 0f }
+            if (all || id == stickId) { stickId = -1; moveX = 0f; moveZ = if (autoRun) -1f else 0f }
             if (all || id == fireId) fireId = -1
             if (all || id == lookId) lookId = -1
         }
@@ -558,7 +569,14 @@ class MainActivity : Activity() {
 
     private fun button(value: String, from: String, to: String, action: () -> Unit) = Button(this).apply {
         text = value
-        textSize = 15f
+        textSize = 14f
+        letterSpacing = 0.12f
+        setShadowLayer(4f, 0f, 2f, Color.BLACK)
+        setOnTouchListener { v, e ->
+            val s = if (e.action == MotionEvent.ACTION_DOWN) 0.94f else if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) 1f else v.scaleX
+            v.animate().scaleX(s).scaleY(s).setDuration(80).start()
+            false
+        }
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
         background = box(Color.parseColor(from), Color.parseColor(to), 12)
