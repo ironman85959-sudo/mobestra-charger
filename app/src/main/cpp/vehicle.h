@@ -7,9 +7,13 @@ struct Vehicle {
     float x, z, heading; int kind;  // 0 hypercar, 1 sports sedan
     float speed = 0, slide = 0, fuel = 100, nitro = 100, hp = 100;
     bool braking = false, boosting = false;
+    float wheel = 0, spin = 0, pitch = 0, pitchV = 0, roll = 0, rollV = 0;  // steering, pahiya, suspension
 
     // throttle -1..1, steer -1..1 (daayein +). blocked(x, z) = wahan takkar hai
     template <class Blocked> void drive(float dt, float throttle, float steer, bool boost, bool hand, Blocked blocked) {
+        const float before = speed;
+        wheel += (steer - wheel) * std::min(1.0f, dt * 7);  // steering dheere ghoomta hai
+        steer = wheel;
         const bool alive = hp > 0 && fuel > 0;
         if (!alive) { throttle = 0; boost = false; }
         boosting = boost && nitro > 0 && throttle >= 0;
@@ -40,5 +44,17 @@ struct Vehicle {
             speed *= -0.25f;
             heading -= turn;
         } else { x = nx; z = nz; }
+        spin += speed * dt / 0.39f;
+        // spring + damper: gas par naak uthti, brake par jhukti, mod par body jhukti hai
+        const float gx = (speed - before) / std::max(dt, 0.001f), side = steer * std::max(-1.0f, std::min(1.0f, speed / 12));
+        auto spring = [&](float& at, float& vel, float target) {
+            for (float left = dt; left > 0; left -= 0.01f) {
+                const float h = std::min(left, 0.01f);
+                vel += ((target - at) * 90 - vel * 9) * h;
+                at += vel * h;
+            }
+        };
+        spring(pitch, pitchV, std::max(-0.07f, std::min(0.07f, -gx * 0.003f)));
+        spring(roll, rollV, side * 0.07f);
     }
 };

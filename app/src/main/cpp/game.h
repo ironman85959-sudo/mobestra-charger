@@ -122,13 +122,17 @@ struct Game {
         // joystick duniya ki disha me aata hai; camera ke hisaab se wapas throttle / steer banao
         const float yaw = aim, wx = moveX, wz = moveZ, before = v.hp;
         v.drive(dt, std::sin(yaw) * wx + std::cos(yaw) * wz, -std::cos(yaw) * wx + std::sin(yaw) * wz, firing, stance == 1,
-                [&](float x, float z) { return std::hypot(x, z) > PRACTICE_MAP || inWall(x, z, 0.9f); });
+                [&](float x, float z) {
+                    for (const auto& o : cars)
+                        if (&o != &v && std::hypot(x - o.x, z - o.z) < 1.8f) return true;
+                    return std::hypot(x, z) > PRACTICE_MAP || inWall(x, z, 0.9f);
+                });
         me.x = v.x; me.z = v.z;
         if (v.hp <= 0 && before > 0) { me.hp -= 40; v.speed = 0; }  // dhamaka
     }
 
     void reset() {
-        cars = {{3, -7, 3.14159f, 0}, {3, 8, 0, 1}};
+        cars = {{3, -7, 3.14159f, 0}, {3, 8, 0, 1}, {-3, -20, 0, 2}, {-9, 3, 1.5708f, 3}, {11, -3, -1.5708f, 0}, {-18, -3, 1.5708f, 2}};
         driving = -1;
         me = {0, 0, 100};
         bag = Arsenal{};

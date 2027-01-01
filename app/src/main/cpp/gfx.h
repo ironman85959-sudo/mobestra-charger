@@ -48,12 +48,13 @@ inline GLuint link(const char* vs, const char* fs) {
 const char* const WORLD_VS = R"(#version 300 es
 uniform mat4 m, w; uniform vec4 c; uniform float usePal; uniform vec3 pal[14];
 in vec3 p; in vec4 col; in vec3 nrm; in vec2 tc;
-out vec3 v, P, N; out vec2 at; out float depthW; flat out int reg;
+out vec3 v, P, N, L; out vec2 at; out float depthW; flat out int reg;
 void main(){
   vec3 base = col.rgb;
   reg = 0;
   if (usePal > 0.5) { reg = int(col.a * 255.0 + 0.5); if (reg > 0) base = pal[reg]; }
   v = base * c.rgb; at = tc;
+  L = p;
   P = (w * vec4(p, 1.0)).xyz;
   // naap badalne par normal sahi rahe
   mat3 r = mat3(w);
@@ -66,7 +67,7 @@ precision highp float; precision highp sampler2DShadow;
 uniform vec4 c; uniform sampler2D noiseT, photoT, atlasT, envT, reflT, charT, fabricT, cityT; uniform float usePal, camo; uniform sampler2DShadow shadowT;
 uniform float lamp; uniform float k, h, u, time, wet, clipY, shadowOn, reflOn, rain; uniform int mat;
 uniform vec3 eye, sunDir; uniform mat4 lightVP; uniform vec2 screen;
-in vec3 v, P, N; in vec2 at; in float depthW; flat in int reg;
+in vec3 v, P, N, L; uniform float stripe; in vec2 at; in float depthW; flat in int reg;
 out vec4 frag;
 
 float noise(vec2 q) { return texture(noiseT, q).r; }
@@ -156,6 +157,13 @@ void main() {
     mirror = clamp((x.b - x.r) * 1.6, 0.0, 0.18) * step(lum, 0.45);
   } else if (mat == 5) {
     mirror = 0.04 + 0.35 * pow(1.0 - max(dot(n, V), 0.0), 3.0); gloss = 1.0; rough = 1.5;
+    if (stripe > -0.5) {  // chalne wali gaadi: flakes, stripes, darwaze ki lakeer
+      albedo *= 0.88 + 0.24 * noise(L.xz * 7.0 + L.y * 3.0);
+      if (stripe > 0.5 && abs(abs(L.x) - 0.24) < 0.11) albedo = vec3(0.88);
+      float gap = min(abs(L.z - 0.62), abs(L.z + 0.55));
+      if (abs(L.x) > 0.7 && L.y > 0.38 && L.y < 0.95 && gap < 0.012) albedo *= 0.25;
+      if (L.y < 0.4) { albedo = vec3(0.07) * (0.6 + 0.9 * step(0.5, fract((floor(L.z * 22.0) + floor((L.x + L.y) * 22.0)) * 0.5) * 2.0)); mirror *= 0.5; }
+    }
   } else if (mat == 6) {
     vec2 tile = abs(fract(flatUv / 1.5) - 0.5);
     float joint = step(0.482, max(tile.x, tile.y));
@@ -219,7 +227,7 @@ const char* const LITE_FS = R"(#version 300 es
 precision mediump float;
 uniform highp vec4 c; uniform highp float usePal; uniform sampler2D noiseT, photoT, atlasT, charT, fabricT, envT, cityT; uniform float camo, k, h, u;
 uniform float lamp; uniform highp float time; uniform int mat; uniform highp vec3 eye; uniform vec3 sunDir;
-in vec3 v; in highp vec3 P; in vec3 N; in highp vec2 at; in highp float depthW; flat in int reg;
+in highp vec3 L; uniform float stripe; in vec3 v; in highp vec3 P; in vec3 N; in highp vec2 at; in highp float depthW; flat in int reg;
 out vec4 frag;
 // aasmaan ki tasveer hi environment map hai
 vec3 sky(vec3 d) {
@@ -265,6 +273,12 @@ void main(){
   } else if (mat == 2 || mat == 6) albedo = v * (0.82 + 0.35 * texture(noiseT, P.xz * 0.12).r);
   else if (k > 0.0) albedo *= mix(1.0, texture(noiseT, uv).r * 2.0, k);
   highp vec3 V = normalize(eye - P);
+  if (mat == 5 && stripe > -0.5) {  // gaadi: flakes, stripes, darwaze ki lakeer, neeche carbon
+    albedo *= 0.88 + 0.24 * texture(noiseT, L.xz * 7.0 + L.y * 3.0).r;
+    if (stripe > 0.5 && abs(abs(L.x) - 0.24) < 0.11) albedo = vec3(0.88);
+    if (abs(L.x) > 0.7 && L.y > 0.38 && L.y < 0.95 && min(abs(L.z - 0.62), abs(L.z + 0.55)) < 0.014) albedo *= 0.25;
+    if (L.y < 0.4) albedo = vec3(0.05 + 0.08 * mod(floor(L.z * 22.0) + floor((L.x + L.y) * 22.0), 2.0));
+  }
   if (mat == 5) mirror = 0.04 + 0.35 * pow(1.0 - max(dot(n, V), 0.0), 3.0);
   else if (mat == 7) mirror = 0.6;
   else if (mat == 4) {  // paani: lehrein aur aasmaan ki parchhai
@@ -536,6 +550,16 @@ inline Mesh sedanBody() {
     Mesh m;
     loft(m, {{-2.28f, 0.84f, 0.38f, 0.96f}, {-2.05f, 0.97f, 0.28f, 1.05f}, {-1.45f, 1.01f, 0.25f, 1.05f}, {-0.4f, 0.98f, 0.24f, 1.01f},
              {0.8f, 0.99f, 0.24f, 0.98f}, {1.45f, 1.0f, 0.25f, 0.93f}, {2.05f, 0.94f, 0.27f, 0.82f}, {2.25f, 0.8f, 0.34f, 0.72f}}, 0.45f, 0.1f, 0.47f, 0xFFFFFF);
+    return m;
+}
+inline Mesh suvBody() {
+    Mesh m;
+    loft(m, {{-2.25f, 0.95f, 0.45f, 1.3f}, {-2.0f, 1.04f, 0.38f, 1.38f}, {-0.5f, 1.04f, 0.36f, 1.3f}, {0.9f, 1.04f, 0.36f, 1.24f}, {1.9f, 1.02f, 0.38f, 1.12f}, {2.25f, 0.9f, 0.46f, 0.96f}}, 0.35f, 0.06f, 0.5f, 0xFFFFFF);
+    return m;
+}
+inline Mesh muscleBody() {
+    Mesh m;
+    loft(m, {{-2.35f, 0.9f, 0.34f, 1.02f}, {-1.6f, 1.06f, 0.24f, 1.04f}, {-0.6f, 1.0f, 0.24f, 0.98f}, {0.6f, 1.02f, 0.24f, 0.98f}, {1.7f, 1.04f, 0.26f, 0.96f}, {2.35f, 0.92f, 0.32f, 0.82f}}, 0.4f, 0.08f, 0.48f, 0xFFFFFF);
     return m;
 }
 inline Mesh cabin(float back, float front, float half, float low, float high) {

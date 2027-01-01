@@ -33,7 +33,7 @@ GLuint noiseTex = 0;
 GLint photoLoc = -1, wallLoc = -1;
 GLuint photos[5] = {0, 0, 0, 0, 0};  // eent, plaster, concrete, jung laga lohaa, sadak
 GLuint atlasTex = 0, skyTex = 0, skyProgram = 0, charTex = 0, fabricTex = 0, cityTex = 0;
-GLint camoLoc = -1;
+GLint camoLoc = -1, stripeLoc = -1;
 GLint nrmLoc = -1, uvLoc = -1, palLoc = -1, usePalLoc = -1;
 float camDir[3] = {0, 0, 1}, camFov = 55;
 float eye[3] = {0, 2, 0};
@@ -173,7 +173,8 @@ std::vector<std::array<float, 4>> bounds;
 int gunsAt = 0;  // guns.bin ke mesh: SMG, sniper, chaaku, scope x3
 size_t gunModel(int gun) { return gun <= SHOTGUN ? GUN_PISTOL + gun : gunsAt + gun - G_SMG; }  // har mesh ka gola: beech x y z, naap
 float planes[6][4];                        // camera ke bahar wali cheezein mat banao
-int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0, hyperBodyId = 0, hyperGlassId = 0, sedanBodyId = 0, sedanGlassId = 0, alloyId = 0;
+int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0, hyperBodyId = 0, hyperGlassId = 0, sedanBodyId = 0, sedanGlassId = 0, alloyId = 0, suvId = 0, muscleId = 0;
+std::vector<float> skids;  // drift ke nishaan: x, z, disha
 int pass = 0;  // 0 asli, 1 shadow, 2 parchhai
 float raining = 0, wetness = 0;
 
@@ -190,7 +191,7 @@ void useShader(GLuint next) {
     matrixLoc = at("m"); colorLoc = at("c"); worldLoc = at("w"); detailLoc = at("k");
     palLoc = at("pal"); usePalLoc = at("usePal"); photoLoc = at("h"); wallLoc = at("u");
     lampLoc = at("lamp"); matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
-    camoLoc = at("camo"); reflOnLoc = at("reflOn"); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
+    camoLoc = at("camo"); reflOnLoc = at("reflOn"); stripeLoc = at("stripe"); glUseProgram(program); glUniform1f(stripeLoc, -1); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir");
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
     glUniform1i(at("charT"), 6); glUniform1i(at("fabricT"), 7); glUniform1i(at("shadowT"), 3); glUniform1i(at("reflT"), 4); glUniform1i(at("envT"), 5); glUniform1i(at("cityT"), 8);
@@ -244,13 +245,14 @@ void setupGl() {
     // sky.jpg ke mipmap (environment map) Kotlin banata hai
     // code se bane mesh models ke peeche jodo (context dobara bane to na doharayein)
     static size_t loaded = 0;
-    if (!loaded || meshData.size() < loaded + 9) {
+    if (!loaded || meshData.size() < loaded + 13) {
         loaded = meshData.size();
-        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains(), gfx::hyperBody(), gfx::cabin(-1.45f, 0.85f, 0.86f, 0.88f, 1.2f), gfx::sedanBody(), gfx::cabin(-1.6f, 1.0f, 0.9f, 1.05f, 1.53f), gfx::alloyWheel()}) meshData.push_back(m.bytes);
+        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains(), gfx::hyperBody(), gfx::cabin(-1.45f, 0.85f, 0.86f, 0.88f, 1.2f), gfx::sedanBody(), gfx::cabin(-1.6f, 1.0f, 0.9f, 1.05f, 1.53f), gfx::alloyWheel(), gfx::suvBody(), gfx::cabin(-2.05f, 0.9f, 0.96f, 1.33f, 1.9f), gfx::muscleBody(), gfx::cabin(-1.55f, 0.45f, 0.86f, 1.02f, 1.47f)}) meshData.push_back(m.bytes);
     }
     carBodyId = loaded; carGlassId = loaded + 1; wheelId = loaded + 2; mountainId = loaded + 3;
     hyperBodyId = loaded + 4; hyperGlassId = loaded + 5;
     sedanBodyId = loaded + 6; sedanGlassId = loaded + 7; alloyId = loaded + 8;
+    suvId = loaded + 9; muscleId = loaded + 11;
     // purane ped-ghaas ki jagah code se bane
     meshData[PROPS_AT + TREE_A] = gfx::broadTree(11, 6.5f, 2.6f, 0xD8E8B8).bytes;
     meshData[PROPS_AT + TREE_B] = gfx::broadTree(29, 7.8f, 2.2f, 0xF0E8A8).bytes;
@@ -408,8 +410,8 @@ void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(meshData[id].size() / STRIDE));
 }
 
-void model(size_t id, float x, float y, float z, float angle = 0, float sx = 1, float sy = 1, float sz = 1, unsigned tint = 0xFFFFFF) {
-    draw3d(id, placed(x, y, z, sx, sy, sz, angle), tint);
+void model(size_t id, float x, float y, float z, float angle = 0, float sx = 1, float sy = 1, float sz = 1, unsigned tint = 0xFFFFFF, const Mat* ready = nullptr) {
+    draw3d(id, ready ? *ready : placed(x, y, z, sx, sy, sz, angle), tint);
 }
 
 // X-axis par jhukav (letne ke liye)
@@ -1000,32 +1002,53 @@ void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned m
 }
 
 void vehicle(const Vehicle& v) {
-    const float a = v.heading, sa = std::sin(a), ca = std::cos(a), nose = v.kind == 0 ? 2.22f : 2.23f;
+    const float a = v.heading, sa = std::sin(a), ca = std::cos(a);
+    const int type = v.kind;
+    const int bodies[4] = {hyperBodyId, sedanBodyId, suvId, muscleId}, glass[4] = {hyperGlassId, sedanGlassId, suvId + 1, muscleId + 1};
+    const unsigned paints[4] = {0xE8A200, 0x0B3C9C, 0x2F5D3A, 0xA30F14};
+    const float noses[4] = {2.22f, 2.23f, 2.23f, 2.33f}, lamp[4] = {0.44f, 0.66f, 0.82f, 0.68f};
     auto at = [&](float side, float along, float& x, float& z) { x = v.x + ca * side + sa * along; z = v.z - sa * side + ca * along; };
     float x, z;
     surface(-1);
     glUniform1f(detailLoc, 0);
-    glUniform1i(matLoc, gfx::PAINT);
-    const unsigned paint = v.hp <= 0 ? 0x17130F : v.kind == 0 ? 0xE8A200 : 0x0B3C9C;
-    model(v.kind == 0 ? hyperBodyId : sedanBodyId, v.x, 0, v.z, a, 1, 1, 1, paint);
-    glUniform1i(matLoc, gfx::GLASS);
-    model(v.kind == 0 ? hyperGlassId : sedanGlassId, v.x, 0, v.z, a);
+    // body suspension par jhoolti hai; pahiye zameen par
+    const Mat sway = multiply(placed(v.x, 0, v.z, 1, 1, 1, a), pitched(0, 0, 0, v.pitch));
+    const float cr = std::cos(v.roll), sr = std::sin(v.roll);
+    const Mat body = multiply(sway, Mat{{cr, sr, 0, 0, -sr, cr, 0, 0, 0, 0, 1, 0, sr * 0.5f, 0.5f - cr * 0.5f, 0, 1}});
+    const unsigned paint = v.hp <= 0 ? 0x17130F : paints[type];
+    const Mat* parts[2] = {&body, &body};
+    for (int p = 0; p < 2; p++) {
+        glUniform1i(matLoc, p == 0 ? gfx::PAINT : gfx::GLASS);
+        glUniform1f(stripeLoc, p == 0 ? (type == 0 || type == 3 ? 1.0f : 0.0f) : -1.0f);
+        model(p == 0 ? bodies[type] : glass[type], 0, 0, 0, 0, 1, 1, 1, p == 0 ? paint : 0xFFFFFF, parts[p]);
+    }
+    glUniform1f(stripeLoc, -1);
     glUniform1i(matLoc, gfx::PAINT);
     for (float side : {-0.95f, 0.95f})
-        for (float along : {-1.45f, 1.45f}) { at(side, along, x, z); model(alloyId, x, 0.39f, z, a); }
-    for (float side : {-0.98f, 0.98f}) { at(side, 0.65f, x, z); box(x, v.kind == 0 ? 0.88f : 1.08f, z, 0.24f, 0.11f, 0.13f, paint, a); }  // side mirror
+        for (float along : {-1.45f, 1.45f}) {
+            at(side, along, x, z);
+            const Mat w = multiply(placed(x, 0.39f, z, 1, 1, 1, a - (along > 0 ? v.wheel * 0.45f : 0)), pitched(0, 0, 0, v.spin));
+            model(alloyId, 0, 0, 0, 0, 1, 1, 1, 0xFFFFFF, &w);
+        }
     for (float side : {-0.65f, 0.65f}) {
-        at(side, nose, x, z);
-        box(x, v.kind == 0 ? 0.44f : 0.66f, z, 0.4f, 0.07f, 0.12f, 0xFFF8DC, a);
-        at(side, -2.25f, x, z);
-        box(x, 0.72f, z, v.braking ? 0.5f : 0.34f, v.braking ? 0.18f : 0.1f, 0.08f, v.braking ? 0xFF2020 : 0x8A1018, a);
-        if (v.boosting) { at(side * 0.5f, -2.6f, x, z); box(x, 0.42f, z, 0.18f, 0.18f, 0.7f, 0x40C8FF, a); }
-    }
-    if (v.kind == 1) {  // sedan: carbon lip spoiler aur neeche ka splitter
-        at(0, -2.08f, x, z); box(x, 1.04f, z, 1.7f, 0.07f, 0.3f, 0x15161A, a);
-        at(0, 2.2f, x, z); box(x, 0.3f, z, 1.9f, 0.08f, 0.25f, 0x15161A, a);
+        at(side, noses[type], x, z);
+        box(x, lamp[type], z, 0.44f, 0.05f, 0.12f, 0xE8FBFF, a);
+        box(x, lamp[type] - 0.09f, z, 0.12f, 0.05f, 0.12f, 0xE8FBFF, a);
+        at(side, -2.28f, x, z);
+        box(x, lamp[type] + 0.2f, z, 0.46f, v.braking ? 0.14f : 0.06f, 0.08f, v.braking ? 0xFF2020 : 0x9A1018, a);
+        if (v.boosting) {
+            const float len = 0.8f + 0.4f * std::sin(seconds() * 50 + side);
+            at(side * 0.5f, -2.4f - len / 2, x, z);
+            box(x, 0.45f, z, 0.16f, 0.16f, len, 0x50B0FF, a);
+            box(x, 0.45f, z, 0.08f, 0.08f, len * 1.5f, 0xFFF0C0, a);
+        }
     }
     glUniform1i(matLoc, gfx::PLAIN);
+    // tyre ke nishaan jab phisle ya zor se brake lage
+    if (pass == 0 && std::fabs(v.speed) > 5 && (std::fabs(v.slide) > 0.12f || v.braking)) {
+        for (float side : {-0.95f, 0.95f}) { at(side, -1.45f, x, z); skids.insert(skids.end(), {x, z, a - v.slide}); }
+        if (skids.size() > 900) skids.erase(skids.begin(), skids.begin() + 6);
+    }
 }
 
 void drawPractice() {
@@ -1034,7 +1057,9 @@ void drawPractice() {
     if (game.driving >= 0)  // gaadi ke peeche wala camera
         setCamera(px, 0.5f, pz, game.cars[game.driving].heading, -0.1f, 0, false, houseWalls(game.houses, px, pz));
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
-    for (const auto& v : game.cars) vehicle(v);
+    for (const auto& v : game.cars)
+        if (std::hypot(v.x - px, v.z - pz) < 70) vehicle(v);
+    for (size_t i = 0; i < skids.size(); i += 3) box(skids[i], 0.097f, skids[i + 1], 0.24f, 0.006f, 0.55f, 0x101012, skids[i + 2]);
     for (const auto& l : game.loot) item(l);
     if (!scoped && game.driving < 0) drawSoldier(game.me, game.bag.weapon(), game.skin, game.me.angle, 0xFFD23F);
     for (const auto& b : game.bots) drawSoldier(b, PISTOL, b.skin, b.angle, 0);
