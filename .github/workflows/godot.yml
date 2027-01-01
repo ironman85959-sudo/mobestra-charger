@@ -1,0 +1,39 @@
+name: Build Godot Racing APK
+on:
+  push:
+    paths: ['godot/**', '.github/workflows/godot.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      V: 4.8-stable
+      GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /tmp/debug.keystore
+      GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+      GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Godot aur templates
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/$V
+          curl -fsSL -o g.zip $B/Godot_v${V}_linux.x86_64.zip && unzip -q g.zip && mv Godot_v${V}_linux.x86_64 /tmp/godot
+          curl -fsSL -o t.tpz $B/Godot_v${V}_export_templates.tpz && unzip -q t.tpz
+          mkdir -p ~/.local/share/godot/export_templates && mv templates ~/.local/share/godot/export_templates/${V/-/.}
+          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Debug"
+          mkdir -p ~/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.8.tres
+      - name: APK
+        run: |
+          /tmp/godot --headless --path godot --import
+          mkdir -p godot/build
+          /tmp/godot --headless --path godot --export-debug Android build/racing.apk
+          test -f godot/build/racing.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: mobestra-racing-apk, path: godot/build/racing.apk }
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "godot-${{ github.run_number }}" godot/build/racing.apk --title "Godot Racing APK ${{ github.run_number }}" --notes "Godot racing build"
