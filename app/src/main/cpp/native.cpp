@@ -961,6 +961,21 @@ void predict(float& x, float& z, int stance, const std::vector<Rect>& walls) {
     x = px; z = pz;
 }
 
+std::chrono::steady_clock::time_point netDropEnd;  // online parachute kab khatam
+
+void drawDrop(float px, float pz, float remain) {
+    if (remain <= 0) return;
+    const float y = remain * 7, fly = (6 - remain) * 14;
+    box(px, y + 4.3f, pz, 3.0f, 0.25f, 1.8f, 0xD9622B);
+    for (float side : {-1.9f, 1.9f}) box(px + side, y + 4.0f, pz, 1.0f, 0.22f, 1.8f, 0xE8E2D0);
+    for (float side : {-0.7f, 0.7f}) box(px + side, y + 1.7f, pz, 0.04f, 2.6f, 0.04f, 0x222222);
+    const float ax = px - 12 + fly * 0.3f, ay = 52, az = pz - 25 - fly * 0.4f;
+    box(ax, ay, az, 2.2f, 2.0f, 13.0f, 0x8A9098);
+    box(ax, ay + 0.4f, az, 17.0f, 0.3f, 2.6f, 0x6E747C);
+    box(ax, ay + 0.6f, az + 5.8f, 6.0f, 0.25f, 1.4f, 0x6E747C);
+    box(ax, ay + 2.2f, az + 5.8f, 0.3f, 2.4f, 1.4f, 0xB03A2E);
+}
+
 void drawOnline() {
     const float age = std::chrono::duration<float>(std::chrono::steady_clock::now() - snapAt).count();
     const float t = std::min(1.2f, age / snapGap);  // snapshot ke beech ka asli antar napa hua
@@ -974,7 +989,9 @@ void drawOnline() {
     if (city.empty()) addCity(city);
     for (const auto& w : city)
         if (std::fabs(w.x - px) < w.w && std::fabs(w.z - pz) < w.d) walls.push_back(w);
-    if (netHp > 0) predict(px, pz, stance, walls);
+    const float remain = std::max(0.0f, std::chrono::duration<float>(netDropEnd - std::chrono::steady_clock::now()).count());
+    py += remain * 7;
+    if (netHp > 0 && remain <= 0) predict(px, pz, stance, walls);
     setCamera(px, py, pz, game.aim, game.pitch, stance, indoors(netHouses, px, pz), houseWalls(netHouses, px, pz));
     scenery(px, pz, mapRadius * 2 + 20, netHouses, netCrates, netProps, netAreas);
     for (const auto& l : snap.loot) item(l);
@@ -987,14 +1004,14 @@ void drawOnline() {
         if (u.moving)
             for (const auto& p : prevSnap.units)
                 if (p.id == u.id) { vx = u.x - p.x; vz = u.z - p.z; }
-        soldier({n.x, n.y, n.z, mine ? game.aim.load() : n.angle, u.skin, u.weapon, vx, vz,
+        soldier({n.x, n.y + remain * 7, n.z, mine ? game.aim.load() : n.angle, u.skin, u.weapon, vx, vz,
                  u.action == DEAD ? 0u : mine ? 0xFFD23Fu : u.mate ? 0x2D9CFFu : 0u, u.stance, u.flash, u.action, u.progress});
     }
     for (const auto& k : snap.shots) {
         const float ahead = std::min(age, 0.1f) * TRACER;
         bullet(k.x + std::sin(k.angle) * ahead, k.y, k.z + std::cos(k.angle) * ahead, k.angle, k.mine);
     }
-    if (pass == 0) { drawSparks(); zoneWall(snap.radius, px, pz); }
+    if (pass == 0) { drawDrop(px, pz, remain); drawSparks(); zoneWall(snap.radius, px, pz); }
 }
 
 void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned marker) {
@@ -1169,19 +1186,7 @@ void drawPractice() {
         setCamera(px, 0.5f, pz, game.cars[game.driving].heading, -0.1f, 0, false, houseWalls(game.houses, px, pz));
     if (game.raceMode) { setCamera(px, 0.7f, pz, game.cars[0].heading, -0.12f, 0, false, {}); raceScene(); return; }
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
-    if (game.drop > 0) {
-        const float y = game.drop * 7, fly = (6 - game.drop) * 14;
-        // parachute aur rassiyan
-        box(px, y + 4.3f, pz, 3.0f, 0.25f, 1.8f, 0xD9622B);
-        for (float side : {-1.9f, 1.9f}) box(px + side, y + 4.0f, pz, 1.0f, 0.22f, 1.8f, 0xE8E2D0);
-        for (float side : {-1.2f, 1.2f}) box(px + side * 0.6f, y + 1.7f, pz, 0.04f, 2.6f, 0.04f, 0x222222);
-        // jahaaz door jaata hua
-        const float ax = px - 12 + fly * 0.3f, ay = 52, az = pz - 25 - fly * 0.4f;
-        box(ax, ay, az, 2.2f, 2.0f, 13.0f, 0x8A9098);
-        box(ax, ay + 0.4f, az, 17.0f, 0.3f, 2.6f, 0x6E747C);
-        box(ax, ay + 0.6f, az + 5.8f, 6.0f, 0.25f, 1.4f, 0x6E747C);
-        box(ax, ay + 2.2f, az + 5.8f, 0.3f, 2.4f, 1.4f, 0xB03A2E);
-    }
+    drawDrop(px, pz, game.drop);
     for (const auto& v : game.cars)
         if (std::hypot(v.x - px, v.z - pz) < 70) vehicle(v);
     for (size_t i = 0; i < skids.size(); i += 3) box(skids[i], 0.097f, skids[i + 1], 0.24f, 0.006f, 0.55f, 0x101012, skids[i + 2]);
@@ -1487,6 +1492,7 @@ JNI(jint, botCount)(JNIEnv*, jobject) { return game.botsShown; }
 
 // server se map aaya: crates = (x, z, size)..., houses = (x, z)...
 JNI(void, joinWorld)(JNIEnv* env, jobject, jfloatArray crates, jfloatArray houses, jfloatArray props, jfloatArray areas, jfloat radius) {
+    netDropEnd = std::chrono::steady_clock::now() + std::chrono::seconds(6);
     auto read = [env](jfloatArray data) {
         std::vector<float> v(env->GetArrayLength(data));
         env->GetFloatArrayRegion(data, 0, static_cast<jsize>(v.size()), v.data());

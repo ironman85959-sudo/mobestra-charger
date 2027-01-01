@@ -108,6 +108,7 @@ class Room {
     this.loot = [];
     this.radius = MAP;
     this.ticks = 0;
+    this.fly = 6; // parachute: itne second koi hil/maar nahi sakta
   }
 
   get limit() { return this.code ? SQUAD : SIZE; }
@@ -252,6 +253,11 @@ class Room {
       if (this.ticks++ % 20 === 0)
         for (const ws of this.players)
           send(ws, { t: 'lobby', players: this.players.size, seconds: Math.ceil(this.wait), code: this.code, host: ws === this.host });
+      return;
+    }
+    if (this.fly > 0) {
+      this.fly -= TICK;
+      if (this.ticks++ % 2 === 0) this.broadcast(this.alive().length);
       return;
     }
     this.radius = Math.max(15, this.radius - TICK * 0.55);
