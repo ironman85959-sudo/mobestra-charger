@@ -1003,7 +1003,7 @@ void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned m
     if (u.hp <= 0) { action = DEAD; progress = std::min(1.0f, u.dead); marker = 0; }
     else if (u.reload > 0 && weapon != G_KNIFE) { action = RELOADING; progress = 1 - u.reload / RELOAD_TIME[weapon]; }
     else if (u.picking > 0) { action = PICKING; progress = 1 - u.picking / PICK_TIME; }
-    soldier({u.x, jumpHeight(u.jump), u.z, angle, skin, weapon, u.moving ? u.vx : 0, u.moving ? u.vz : 0, marker, u.stance, u.flash > 0, action, progress});
+    soldier({u.x, jumpHeight(u.jump) + (static_cast<const void*>(&u) == static_cast<const void*>(&game.me) ? std::max(0.0f, game.drop) * 7 : 0.0f), u.z, angle, skin, weapon, u.moving ? u.vx : 0, u.moving ? u.vz : 0, marker, u.stance, u.flash > 0, action, progress});
 }
 
 // asli high-poly concept car (Khronos, CC BY 4.0)
@@ -1164,11 +1164,24 @@ void vehicle(const Vehicle& v) {
 
 void drawPractice() {
     const float px = game.me.x, pz = game.me.z;
-    setCamera(px, jumpHeight(game.me.jump), pz, game.aim, game.pitch, game.me.stance, indoors(game.houses, px, pz), houseWalls(game.houses, px, pz));
+    setCamera(px, jumpHeight(game.me.jump) + std::max(0.0f, game.drop) * 7, pz, game.aim, game.pitch, game.me.stance, indoors(game.houses, px, pz), houseWalls(game.houses, px, pz));
     if (game.driving >= 0)  // gaadi ke peeche wala camera
         setCamera(px, 0.5f, pz, game.cars[game.driving].heading, -0.1f, 0, false, houseWalls(game.houses, px, pz));
     if (game.raceMode) { setCamera(px, 0.7f, pz, game.cars[0].heading, -0.12f, 0, false, {}); raceScene(); return; }
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
+    if (game.drop > 0) {
+        const float y = game.drop * 7, fly = (6 - game.drop) * 14;
+        // parachute aur rassiyan
+        box(px, y + 4.3f, pz, 3.0f, 0.25f, 1.8f, 0xD9622B);
+        for (float side : {-1.9f, 1.9f}) box(px + side, y + 4.0f, pz, 1.0f, 0.22f, 1.8f, 0xE8E2D0);
+        for (float side : {-1.2f, 1.2f}) box(px + side * 0.6f, y + 1.7f, pz, 0.04f, 2.6f, 0.04f, 0x222222);
+        // jahaaz door jaata hua
+        const float ax = px - 12 + fly * 0.3f, ay = 52, az = pz - 25 - fly * 0.4f;
+        box(ax, ay, az, 2.2f, 2.0f, 13.0f, 0x8A9098);
+        box(ax, ay + 0.4f, az, 17.0f, 0.3f, 2.6f, 0x6E747C);
+        box(ax, ay + 0.6f, az + 5.8f, 6.0f, 0.25f, 1.4f, 0x6E747C);
+        box(ax, ay + 2.2f, az + 5.8f, 0.3f, 2.4f, 1.4f, 0xB03A2E);
+    }
     for (const auto& v : game.cars)
         if (std::hypot(v.x - px, v.z - pz) < 70) vehicle(v);
     for (size_t i = 0; i < skids.size(); i += 3) box(skids[i], 0.097f, skids[i + 1], 0.24f, 0.006f, 0.55f, 0x101012, skids[i + 2]);

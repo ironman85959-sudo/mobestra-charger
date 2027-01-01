@@ -277,10 +277,13 @@ struct Game {
         u.picking = std::max(0.0f, u.picking - dt);
     }
 
+    float drop = 0;  // parachute: zameen tak bache second
+
     void update(float dt) {
-        if (restart.exchange(false)) { reset(); if (raceMode) raceStart(); state = PLAYING; publish(); }
+        if (restart.exchange(false)) { reset(); if (raceMode) raceStart(); drop = raceMode ? 0.0f : 6.0f; state = PLAYING; publish(); }
         if (state != PLAYING) return;
         if (raceMode) { race(dt); return; }
+        if (drop > 0) { drop -= dt; me.angle = aim; publish(); return; }  // utarte waqt sab ruke rehte hain
 
         vehicles(dt);
         float mx = moveX, mz = moveZ, len = std::hypot(mx, mz);

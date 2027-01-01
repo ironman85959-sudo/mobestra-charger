@@ -651,6 +651,11 @@ class MainActivity : Activity() {
                 if (wallet.getLong("day", 0L) != today)
                     wallet.edit().putLong("day", today).putInt("coins", wallet.getInt("coins", 0) + 50).apply()
                 card.row(label("Coins ${wallet.getInt("coins", 0)}  (roz +50)", 14f), 250, 0)
+                card.row(button("SUPPORT KARO (UPI)", "#3D4F5C", "#26333D") {
+                    val uri = android.net.Uri.parse("upi://pay?pa=8595945771.wallet@phonepe&pn=Mobestra%20Charger&cu=INR&tn=Game%20support")
+                    try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+                    catch (e: android.content.ActivityNotFoundException) { android.widget.Toast.makeText(this, "UPI app nahi mila", android.widget.Toast.LENGTH_SHORT).show() }
+                }, 250, 38)
                 card.row(button("SETTINGS (HUD, sensitivity)", "#222C40", "#141B2A") { net.show(Mode.SETTINGS) }, 250, 38)
                 // chhoti screen par menu scroll ho jaaye
                 place(android.widget.ScrollView(this).apply { addView(card) }, Gravity.CENTER_VERTICAL or Gravity.START)
