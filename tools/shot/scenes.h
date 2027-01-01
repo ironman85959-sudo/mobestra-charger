@@ -5,6 +5,7 @@ static void loadTextures() {
     charTex = texture("/tmp/shot/char.raw");
     fabricTex = texture("/tmp/shot/fabric.raw");
     cityTex = texture("/tmp/shot/city.raw");
+    townTex = texture("/tmp/shot/town.raw");
     // setupGl ke baad texture aaye, isliye env map ke mipmap yahan
     glBindTexture(GL_TEXTURE_2D, skyTex); glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);

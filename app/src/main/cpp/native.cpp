@@ -14,6 +14,7 @@
 #include "gfx.h"
 #include "car_data.h"
 #include "japan_data.h"
+#include "town_data.h"
 #include "city_mesh.h"
 #include "net.h"
 
@@ -34,7 +35,7 @@ GLint worldLoc = -1, detailLoc = -1;
 GLuint noiseTex = 0;
 GLint photoLoc = -1, wallLoc = -1;
 GLuint photos[5] = {0, 0, 0, 0, 0};  // eent, plaster, concrete, jung laga lohaa, sadak
-GLuint atlasTex = 0, skyTex = 0, skyProgram = 0, charTex = 0, fabricTex = 0, cityTex = 0;
+GLuint atlasTex = 0, skyTex = 0, skyProgram = 0, charTex = 0, fabricTex = 0, cityTex = 0, townTex = 0;
 GLint camoLoc = -1, stripeLoc = -1;
 GLint nrmLoc = -1, uvLoc = -1, palLoc = -1, usePalLoc = -1;
 float camDir[3] = {0, 0, 1}, camFov = 55;
@@ -1028,6 +1029,14 @@ void concept(const Vehicle& v, unsigned paint = 0xB00A12) {
 // Japan map: torii, pagoda, Fuji, sakura, lantern aur girti pankhudiyan
 void japanScene() {
     surface(-1); glUniform1i(matLoc, gfx::PLAIN); glUniform1f(detailLoc, 0.15f);
+    box(0, -1.5f, 0, 40, 3, 20, 0x3A4A34);  // beech ki zameen
+    if (pass == 0) {  // textured Japanese town (bhaari hai, isliye parchhai/reflection me nahi)
+        glUniform1i(matLoc, gfx::CITY); glUniform1f(detailLoc, 0);
+        glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_2D, townTex); glActiveTexture(GL_TEXTURE0);
+        model(TOWN_AT, 0, 0.05f, 0);
+        glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_2D, cityTex); glActiveTexture(GL_TEXTURE0);
+        glUniform1i(matLoc, gfx::PLAIN); glUniform1f(detailLoc, 0.15f);
+    }
     const unsigned red = 0xC8261C, dark = 0x24242C, stone = 0x8C8A84, pink[3] = {0xFF8FC0, 0xF56AA8, 0xFFB7D5};
     for (float side : {-1.0f, 1.0f}) {  // sadak ke upar do torii
         const float x = side * 79;
@@ -1036,17 +1045,17 @@ void japanScene() {
     }
     for (int f = 0; f < 5; f++) {  // paanch manzil pagoda
         const float y = f * 3.6f, w = 9.0f - f * 1.1f;
-        box(-40, y + 1.3f, -20, w * 0.7f, 2.6f, w * 0.7f, red);
-        box(-40, y + 1.4f, -20, w * 0.72f, 0.9f, w * 0.4f, 0xFFD27A); box(-40, y + 1.4f, -20, w * 0.4f, 0.9f, w * 0.72f, 0xFFD27A);
-        box(-40, y + 2.85f, -20, w * 1.3f, 0.35f, w * 1.3f, dark); box(-40, y + 3.25f, -20, w, 0.45f, w, dark);
+        box(-52, y + 1.3f, -6, w * 0.7f, 2.6f, w * 0.7f, red);
+        box(-52, y + 1.4f, -6, w * 0.72f, 0.9f, w * 0.4f, 0xFFD27A); box(-52, y + 1.4f, -6, w * 0.4f, 0.9f, w * 0.72f, 0xFFD27A);
+        box(-52, y + 2.85f, -6, w * 1.3f, 0.35f, w * 1.3f, dark); box(-52, y + 3.25f, -6, w, 0.45f, w, dark);
     }
-    cylinder(-40, 18, -20, 0.18f, 5, 0xD9A63A);
+    cylinder(-52, 18, -6, 0.18f, 5, 0xD9A63A);
     for (int i = 0; i < 16; i++) {  // Fuji: upar barf
         const float w = 190 - i * 11.0f;
         for (float turn : {0.0f, 0.785f}) box(20, i * 4.0f + 2, -235, w * 0.8f, 4, w * 0.8f, i > 10 ? 0xF2EEF4 : 0x4B4468, turn);
     }
     for (int i = 0; i < 44; i++) {  // asli sakura model: track ke bahar aur andar
-        const float t = i * 6.2831853f / 44 + 0.07f, in = i % 4 == 0 ? 0.42f : i % 2 ? 1.08f : 0.99f;
+        const float t = i * 6.2831853f / 44 + 0.07f, in = i % 4 == 0 ? 1.16f : i % 2 ? 1.08f : 0.99f;
         const float k = 1.0f + (i % 3) * 0.2f;
         model(JAPAN_AT, 101 * in * std::cos(t), 0, 67 * in * std::sin(t), i * 1.9f, k, k, k, 0xFFB4B8);
     }
@@ -1057,7 +1066,6 @@ void japanScene() {
         if (std::fabs(x - eye[0]) < 45 && std::fabs(z - eye[2]) < 45 && (std::fabs(x) > 22 || std::fabs(z) > 12))
             model(PROPS_AT + (i % 9 ? GRASS : FLOWER), x, 0, z, t, 1.6f, 1.6f, 1.6f);
     }
-    for (float side : {-1.0f, 1.0f}) model(JAPAN_AT + 1, side * 38, 0, 28.0f * side, 0, 1.3f, 2.6f, 1.6f, 0xFF7060);  // andar ke Japanese gate
     for (int i = 0; i < 18; i++) {  // patthar ke lantern
         const float t = i * 6.2831853f / 18, x = 61 * std::cos(t), z = 27.5f * std::sin(t);
         box(x, 0.7f, z, 0.35f, 1.4f, 0.35f, stone); box(x, 1.65f, z, 0.8f, 0.55f, 0.8f, 0xFFC45A); box(x, 2.05f, z, 1.2f, 0.25f, 1.2f, stone);
@@ -1081,7 +1089,6 @@ void raceScene() {
     if (pass != 1) {  // ghaas (beech me talab ki jagah) aur paani
         glUniform1i(matLoc, gfx::GRASSLAND);
         for (float s : {-1.0f, 1.0f}) { box(0, -1.5f, s * 110, 360, 3, 200, 0x2C5A34); box(s * 100, -1.5f, 0, 160, 3, 20, 0x2C5A34); }
-        if (pass == 0) { glUniform1i(matLoc, gfx::WATER); box(0, -0.55f, 0, 40, 0.5f, 20, 0xFFFFFF); }
     }
     for (int i = 0; i < 72; i++) {
         const float t = i * 6.2831853f / 72, c = std::cos(t), s = std::sin(t);
@@ -1411,14 +1418,15 @@ JNI(void, newGame)(JNIEnv*, jobject) {
 }
 
 JNI(void, setTextures)(JNIEnv* env, jobject, jintArray ids) {
-    jint v[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    env->GetIntArrayRegion(ids, 0, 10, v);
+    jint v[11] = {0};
+    env->GetIntArrayRegion(ids, 0, 11, v);
     for (int i = 0; i < 5; i++) photos[i] = static_cast<GLuint>(v[i]);
     atlasTex = static_cast<GLuint>(v[5]);
     skyTex = static_cast<GLuint>(v[6]);
     charTex = static_cast<GLuint>(v[7]);
     fabricTex = static_cast<GLuint>(v[8]);
     cityTex = static_cast<GLuint>(v[9]);
+    townTex = static_cast<GLuint>(v[10]);
 }
 
 JNI(void, surfaceCreated)(JNIEnv*, jobject) { setupGl(); }

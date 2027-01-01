@@ -21,3 +21,4 @@
 
 ## Japan map
 - Sakura, gate aur pahaad: Polygonal Mind models, CC0, github.com/ToxSam/cc0-models-Polygonal-Mind (`tools/add_japan.py`)
+- Town map: "Stylized Little Japanese Town Street" (https://sketchfab.com/3d-models/stylized-little-japanese-town-street-200fc33b8a2b4da98e71590feeb255a8) by Michał Solarek, CC BY 4.0. Format badla aur textures ek atlas me jode (`tools/add_town.py`).
