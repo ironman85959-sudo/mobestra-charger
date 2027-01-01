@@ -173,7 +173,7 @@ std::vector<std::array<float, 4>> bounds;
 int gunsAt = 0;  // guns.bin ke mesh: SMG, sniper, chaaku, scope x3
 size_t gunModel(int gun) { return gun <= SHOTGUN ? GUN_PISTOL + gun : gunsAt + gun - G_SMG; }  // har mesh ka gola: beech x y z, naap
 float planes[6][4];                        // camera ke bahar wali cheezein mat banao
-int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0, hyperBodyId = 0, hyperGlassId = 0;
+int carBodyId = 0, carGlassId = 0, wheelId = 0, mountainId = 0, hyperBodyId = 0, hyperGlassId = 0, sedanBodyId = 0, sedanGlassId = 0, alloyId = 0;
 int pass = 0;  // 0 asli, 1 shadow, 2 parchhai
 float raining = 0, wetness = 0;
 
@@ -244,12 +244,13 @@ void setupGl() {
     // sky.jpg ke mipmap (environment map) Kotlin banata hai
     // code se bane mesh models ke peeche jodo (context dobara bane to na doharayein)
     static size_t loaded = 0;
-    if (!loaded || meshData.size() < loaded + 6) {
+    if (!loaded || meshData.size() < loaded + 9) {
         loaded = meshData.size();
-        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains(), gfx::hyperBody(), gfx::hyperGlass()}) meshData.push_back(m.bytes);
+        for (const auto& m : {gfx::carBody(), gfx::carGlass(), gfx::wheel(), gfx::mountains(), gfx::hyperBody(), gfx::cabin(-1.45f, 0.85f, 0.86f, 0.88f, 1.2f), gfx::sedanBody(), gfx::cabin(-1.6f, 1.0f, 0.9f, 1.05f, 1.53f), gfx::alloyWheel()}) meshData.push_back(m.bytes);
     }
     carBodyId = loaded; carGlassId = loaded + 1; wheelId = loaded + 2; mountainId = loaded + 3;
     hyperBodyId = loaded + 4; hyperGlassId = loaded + 5;
+    sedanBodyId = loaded + 6; sedanGlassId = loaded + 7; alloyId = loaded + 8;
     // purane ped-ghaas ki jagah code se bane
     meshData[PROPS_AT + TREE_A] = gfx::broadTree(11, 6.5f, 2.6f, 0xD8E8B8).bytes;
     meshData[PROPS_AT + TREE_B] = gfx::broadTree(29, 7.8f, 2.2f, 0xF0E8A8).bytes;
@@ -999,22 +1000,23 @@ void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned m
 }
 
 void vehicle(const Vehicle& v) {
-    const float a = v.heading, sa = std::sin(a), ca = std::cos(a), nose = v.kind == 0 ? 2.32f : 2.22f;
+    const float a = v.heading, sa = std::sin(a), ca = std::cos(a), nose = v.kind == 0 ? 2.22f : 2.23f;
     auto at = [&](float side, float along, float& x, float& z) { x = v.x + ca * side + sa * along; z = v.z - sa * side + ca * along; };
     float x, z;
     surface(-1);
     glUniform1f(detailLoc, 0);
     glUniform1i(matLoc, gfx::PAINT);
     const unsigned paint = v.hp <= 0 ? 0x17130F : v.kind == 0 ? 0xE8A200 : 0x0B3C9C;
-    model(v.kind == 0 ? hyperBodyId : carBodyId, v.x, 0, v.z, a, 1, 1, 1, paint);
+    model(v.kind == 0 ? hyperBodyId : sedanBodyId, v.x, 0, v.z, a, 1, 1, 1, paint);
     glUniform1i(matLoc, gfx::GLASS);
-    model(v.kind == 0 ? hyperGlassId : carGlassId, v.x, 0, v.z, a);
+    model(v.kind == 0 ? hyperGlassId : sedanGlassId, v.x, 0, v.z, a);
     glUniform1i(matLoc, gfx::PAINT);
     for (float side : {-0.95f, 0.95f})
-        for (float along : {-1.45f, 1.45f}) { at(side, along, x, z); model(wheelId, x, 0.38f, z, a); }
+        for (float along : {-1.45f, 1.45f}) { at(side, along, x, z); model(alloyId, x, 0.39f, z, a); }
+    for (float side : {-0.98f, 0.98f}) { at(side, 0.65f, x, z); box(x, v.kind == 0 ? 0.88f : 1.08f, z, 0.24f, 0.11f, 0.13f, paint, a); }  // side mirror
     for (float side : {-0.65f, 0.65f}) {
         at(side, nose, x, z);
-        box(x, v.kind == 0 ? 0.42f : 0.66f, z, 0.4f, 0.09f, 0.08f, 0xFFF8DC, a);
+        box(x, v.kind == 0 ? 0.44f : 0.66f, z, 0.4f, 0.07f, 0.12f, 0xFFF8DC, a);
         at(side, -2.25f, x, z);
         box(x, 0.72f, z, v.braking ? 0.5f : 0.34f, v.braking ? 0.18f : 0.1f, 0.08f, v.braking ? 0xFF2020 : 0x8A1018, a);
         if (v.boosting) { at(side * 0.5f, -2.6f, x, z); box(x, 0.42f, z, 0.18f, 0.18f, 0.7f, 0x40C8FF, a); }

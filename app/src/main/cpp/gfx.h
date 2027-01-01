@@ -1,6 +1,7 @@
 // GLES 3 ke shader, frame buffer aur jod-tod wale mesh (gaadi, pahiya, pahaad).
 #pragma once
 #include <GLES3/gl3.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -469,23 +470,105 @@ inline Mesh wheel() {  // x dhuri, aadha naap 0.38
     }
     return m;
 }
-// apni design: neechi, nukili hypercar aur spoiler wali sedan
+// ---------- high-poly gaadi: gol kaat wale tukdon se chikni satah ----------
+struct Station { float z, half, low, high; };
+// tukdon ke beech Catmull-Rom; arch > 0 ho to pahiye ke upar gol kaat
+inline void loft(Mesh& m, const std::vector<Station>& st, float square, float tumble, float arch, unsigned rgb, int along = 72, int around = 40) {
+    const int last = static_cast<int>(st.size()) - 1;
+    auto section = [&](float s) {
+        const int i = std::min(last - 1, static_cast<int>(s)); const float t = s - i;
+        auto mix = [&](float Station::*f) {
+            const float a = st[std::max(0, i - 1)].*f, b = st[i].*f, c = st[i + 1].*f, d = st[std::min(last, i + 2)].*f;
+            return 0.5f * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+        };
+        Station r{mix(&Station::z), mix(&Station::half), mix(&Station::low), mix(&Station::high)};
+        for (float axle : {-1.45f, 1.45f}) {
+            const float d = r.z - axle;
+            if (arch > 0 && std::fabs(d) < arch) r.low = std::min(r.high - 0.08f, std::max(r.low, 0.38f + std::sqrt(arch * arch - d * d)));
+        }
+        return r;
+    };
+    auto point = [&](float s, float a, float* p) {
+        const Station r = section(s);
+        const float c = std::cos(a), n = std::sin(a), hh = (r.high - r.low) / 2;
+        const float sx = std::copysign(std::pow(std::fabs(c), square), c), sy = std::copysign(std::pow(std::fabs(n), square), n);
+        p[0] = r.half * sx * (1 - tumble * std::max(0.0f, sy)); p[1] = r.low + hh + hh * sy; p[2] = r.z;
+    };
+    auto put = [&](float s, float a) {
+        float p[3], s0[3], s1[3], a0[3], a1[3];
+        point(s, a, p);
+        point(std::max(0.0f, s - 0.02f), a, s0); point(std::min(static_cast<float>(last), s + 0.02f), a, s1);
+        point(s, a - 0.03f, a0); point(s, a + 0.03f, a1);
+        const float u[3] = {a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]}, v[3] = {s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]};
+        float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        for (float& q : n) q /= l > 0 ? l : 1;
+        m.vertex(p[0], p[1], p[2], rgb, n);
+    };
+    const float ds = static_cast<float>(last) / along, da = 6.2831853f / around;
+    for (int i = 0; i < along; i++)
+        for (int k = 0; k < around; k++) {
+            const float s = i * ds, t = (i + 1) * ds, a = k * da, b = (k + 1) * da;
+            put(s, a); put(s, b); put(t, b); put(s, a); put(t, b); put(t, a);
+        }
+    for (float end : {0.0f, static_cast<float>(last)}) {  // aage-peeche band karo
+        const Station r = section(end);
+        const float mid[3] = {0, (r.low + r.high) / 2, r.z};
+        for (int k = 0; k < around; k++) {
+            float a[3], b[3];
+            point(end, k * da, a); point(end, (k + 1) * da, b);
+            if (end == 0) m.triangle(mid, b, a, rgb); else m.triangle(mid, a, b, rgb);
+        }
+    }
+}
 inline Mesh hyperBody() {
     Mesh m;
-    const float body[][2] = {{-2.15f, 0.28f}, {-2.25f, 0.8f}, {-1.9f, 0.9f}, {-0.9f, 0.86f}, {0.7f, 0.74f}, {1.8f, 0.55f}, {2.35f, 0.34f}, {2.2f, 0.24f}};
-    extrude(m, body, 8, 1.06f, 0.14f, 0xFFFFFF);
-    const float roof[][2] = {{-0.75f, 1.17f}, {-0.1f, 1.17f}, {-0.2f, 1.22f}, {-0.7f, 1.22f}};
-    extrude(m, roof, 4, 0.66f, 0.04f, 0xFFFFFF);
-    const float wing[][2] = {{-2.3f, 1.08f}, {-1.9f, 1.1f}, {-1.92f, 1.16f}, {-2.32f, 1.14f}};
-    extrude(m, wing, 4, 1.04f, 0.0f, 0x15161A);  // carbon spoiler
-    const float lip[][2] = {{1.9f, 0.18f}, {2.4f, 0.2f}, {2.4f, 0.27f}, {1.9f, 0.27f}};
-    extrude(m, lip, 4, 1.1f, 0.0f, 0x15161A);
+    loft(m, {{-2.3f, 0.86f, 0.34f, 0.84f}, {-2.0f, 1.05f, 0.24f, 0.96f}, {-1.45f, 1.1f, 0.22f, 0.98f}, {-0.6f, 0.98f, 0.2f, 0.84f},
+             {0.5f, 0.97f, 0.2f, 0.78f}, {1.45f, 1.07f, 0.22f, 0.76f}, {2.05f, 0.98f, 0.22f, 0.52f}, {2.38f, 0.7f, 0.24f, 0.36f}}, 0.55f, 0.16f, 0.47f, 0xFFFFFF);
+    loft(m, {{-2.34f, 1.03f, 1.08f, 1.13f}, {-2.12f, 1.07f, 1.1f, 1.17f}, {-1.92f, 1.03f, 1.1f, 1.14f}}, 0.6f, 0, 0, 0x15161A, 8, 16);  // spoiler
+    for (float x : {-0.7f, 0.7f}) {
+        const float a[3] = {x, 0.9f, -2.12f}, b[3] = {x, 0.9f, -1.98f}, c[3] = {x, 1.12f, -2.06f}, d[3] = {x, 1.12f, -2.18f};
+        m.quad(a, b, c, d, 0x15161A);
+    }
     return m;
 }
-inline Mesh hyperGlass() {
+inline Mesh sedanBody() {
     Mesh m;
-    const float glass[][2] = {{-1.45f, 0.87f}, {0.75f, 0.74f}, {-0.1f, 1.18f}, {-0.75f, 1.18f}};
-    extrude(m, glass, 4, 0.8f, 0.16f, 0x0A1218);
+    loft(m, {{-2.28f, 0.84f, 0.38f, 0.96f}, {-2.05f, 0.97f, 0.28f, 1.05f}, {-1.45f, 1.01f, 0.25f, 1.05f}, {-0.4f, 0.98f, 0.24f, 1.01f},
+             {0.8f, 0.99f, 0.24f, 0.98f}, {1.45f, 1.0f, 0.25f, 0.93f}, {2.05f, 0.94f, 0.27f, 0.82f}, {2.25f, 0.8f, 0.34f, 0.72f}}, 0.45f, 0.1f, 0.47f, 0xFFFFFF);
+    return m;
+}
+inline Mesh cabin(float back, float front, float half, float low, float high) {
+    Mesh m;
+    const float len = front - back;
+    loft(m, {{back, half * 0.85f, low - 0.06f, low + 0.05f}, {back + len * 0.28f, half, low - 0.1f, high}, {back + len * 0.55f, half * 0.98f, low - 0.1f, high + 0.02f},
+             {front, half * 0.8f, low - 0.1f, low}}, 0.65f, 0.24f, 0, 0x0A1218, 36, 32);
+    return m;
+}
+// tyre (torus), rim, das spoke, brake disc; x dhuri
+inline Mesh alloyWheel() {
+    Mesh m;
+    auto ring = [&](float radius, float tube, float wide, unsigned rgb, int around, int round) {
+        auto put = [&](int i, int k) {
+            const float a = i * 6.2831853f / around, b = k * 6.2831853f / round;
+            const float r = radius + tube * std::cos(b), n[3] = {std::sin(b), std::sin(a) * std::cos(b), std::cos(a) * std::cos(b)};
+            m.vertex(wide * std::sin(b), std::sin(a) * r, std::cos(a) * r, rgb, n);
+        };
+        for (int i = 0; i < around; i++)
+            for (int k = 0; k < round; k++) { put(i, k); put(i + 1, k); put(i + 1, k + 1); put(i, k); put(i + 1, k + 1); put(i, k + 1); }
+    };
+    ring(0.31f, 0.08f, 0.16f, 0x0E0E10, 40, 16);
+    ring(0.245f, 0.02f, 0.15f, 0xC9CED6, 40, 8);
+    ring(0.06f, 0.035f, 0.15f, 0xC9CED6, 20, 8);
+    ring(0.15f, 0.06f, 0.03f, 0x5A5E66, 28, 8);
+    for (float x : {-0.125f, 0.125f})
+        for (int i = 0; i < 10; i++) {
+            const float a = i * 0.6283185f;
+            auto at = [&](float r, float off, float* p) { p[0] = x; p[1] = std::sin(a + off) * r; p[2] = std::cos(a + off) * r; };
+            float p[4][3];
+            at(0.05f, -0.3f, p[0]); at(0.25f, -0.07f, p[1]); at(0.25f, 0.07f, p[2]); at(0.05f, 0.3f, p[3]);
+            m.quad(p[0], p[1], p[2], p[3], 0xB4BAC4);
+        }
     return m;
 }
 // shehar ke chaaron taraf pahaad, upar barf; naap 1 = andar ki seema
