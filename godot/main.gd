@@ -63,18 +63,16 @@ func ribbon(a: float, b: float, y: float, m: Material) -> void:
 	put(s.commit(), Vector3.ZERO, mm)
 
 func sky_and_light() -> void:
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color("1b2a6b")
-	sm.sky_horizon_color = Color("ff8a3d")
-	sm.ground_horizon_color = Color("c4603a")
-	sm.ground_bottom_color = Color("1a1420")
-	sm.sun_angle_max = 12.0
+	var sm := PanoramaSkyMaterial.new()
+	sm.panorama = load("res://sunset.hdr")
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
 	e.sky = Sky.new()
 	e.sky.sky_material = sm
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.tonemap_exposure = 0.65
+	e.background_energy_multiplier = 0.8
 	e.glow_enabled = true
 	e.glow_intensity = 0.6
 	e.fog_enabled = true
@@ -86,7 +84,7 @@ func sky_and_light() -> void:
 	add_child(w)
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color("ffb070")
-	sun.light_energy = 1.4
+	sun.light_energy = 0.9
 	sun.rotation_degrees = Vector3(-14, 35, 0)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 90.0
@@ -118,13 +116,15 @@ func scenery() -> void:
 		box(c + Vector3.UP * 7.4, Vector3(21, 0.6, 0.6), red, yaw)
 		box(c + Vector3.UP * 9.0, Vector3(23, 0.7, 0.9), red, yaw)
 		box(c + Vector3.UP * 9.55, Vector3(25, 0.4, 1.2), dark, yaw)
-	for f in 5:
-		var w := 11.0 - f * 1.4
-		var y := f * 4.0
-		box(Vector3(-25, y + 1.5, -5), Vector3(w * 0.65, 3, w * 0.65), red)
-		box(Vector3(-25, y + 1.6, -5), Vector3(w * 0.67, 1.1, w * 0.3), lamp)
-		cyl(Vector3(-25, y + 3.5, -5), w * 0.95, w * 0.3, 1.1, dark, 4, PI / 4)
-	cyl(Vector3(-25, 22, -5), 0.2, 0.05, 5, mat(Color("d9a63a"), 0.3, 1.0))
+	var scene := (load("res://diorama.glb") as PackedScene).instantiate() as Node3D
+	scene.rotation_degrees.x = -90.0
+	scene.scale = Vector3.ONE * 1.1
+	scene.position.y = 0.9
+	add_child(scene)
+	for mi in scene.find_children("*", "MeshInstance3D", true, false):
+		var id: String = str(mi.name) + str(mi.get_parent().name)
+		if "Sports" in id or "tire" in id or "LED" in id or "Explorer" in id or "Sun at" in id or "Fuji" in id:
+			mi.visible = false
 	cyl(Vector3(30, 34, -260), 120, 14, 70, mat(Color("3d3a63"), 1.0), 48)
 	cyl(Vector3(30, 74.5, -260), 14.2, 4, 11, mat(Color("efe9f2"), 0.8), 48)
 	var tree: PackedScene = load("res://sakura.glb")
@@ -175,6 +175,7 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.fov = 68
 	cam.far = 600
+	cam.current = true
 	add_child(cam)
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -246,5 +247,5 @@ func _physics_process(dt: float) -> void:
 	hud.text = finished if finished != "" else ("%d" % ceili(wait) if wait > 0 else "LAP %d/%d   POS %d/4   %d km/h" % [lap, LAPS, place, int(absf(me.v) * 3.6)])
 	var fwd := Vector3(sin(me.head), 0, cos(me.head))
 	var want: Vector3 = me.pos - fwd * 8.5 + Vector3.UP * 3.2
-	cam.position = want if wait > 2.9 else cam.position.lerp(want, 1.0 - exp(-9.0 * dt))
+	cam.position = want if cam.position == Vector3.ZERO else cam.position.lerp(want, 1.0 - exp(-9.0 * dt))
 	cam.look_at(me.pos + fwd * 5.0 + Vector3.UP * 1.2)
