@@ -18,6 +18,7 @@
 #include "town_data.h"
 #include "city_mesh.h"
 #include "refine.h"
+#include "anim_mesh.h"
 #include "net.h"
 
 namespace {
@@ -103,7 +104,9 @@ Mat lookAt(float ex, float ey, float ez, float tx, float ty, float tz) {
 }
 
 // camera "pivot" (kandhe ke upar) ke peeche, usi lakeer par jis par goli jaati hai
+float focusX = 0, focusZ = 0;  // apna sipahi kahan hai
 void setCamera(float x, float y, float z, float yaw, float pitch, int stance, bool inside, const std::vector<Rect>& walls) {
+    focusX = x; focusZ = z;
     const Ray r = aimRay(x, y, z, yaw, pitch, stance);
     float back = scoped ? -0.5f : inside ? 2.4f : 4.8f;
     // deewar ke peeche camera na jaaye
@@ -169,7 +172,7 @@ void buildNoise() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 }
 
-GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc; GLint lampLoc = 0, duskLoc = -1;
+GLint matLoc, eyeLoc, lightLoc, clipLoc, shadowOnLoc, reflOnLoc, screenLoc, timeLoc, wetLoc, rainLoc, sunLoc; GLint windLoc = 0, lampLoc = 0, duskLoc = -1;
 GLuint postProgram = 0, dotProgram = 0;
 gfx::Target shadowMap, mirror, scene;
 int screenW = 2, screenH = 2;
@@ -198,7 +201,7 @@ void useShader(GLuint next) {
     nrmLoc = glGetAttribLocation(program, "nrm"); uvLoc = glGetAttribLocation(program, "tc");
     matrixLoc = at("m"); colorLoc = at("c"); worldLoc = at("w"); detailLoc = at("k");
     palLoc = at("pal"); usePalLoc = at("usePal"); photoLoc = at("h"); wallLoc = at("u");
-    lampLoc = at("lamp"); matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
+    windLoc = at("wind"); lampLoc = at("lamp"); matLoc = at("mat"); eyeLoc = at("eye"); lightLoc = at("lightVP"); clipLoc = at("clipY"); shadowOnLoc = at("shadowOn");
     camoLoc = at("camo"); reflOnLoc = at("reflOn"); stripeLoc = at("stripe"); glUseProgram(program); glUniform1f(stripeLoc, -1); screenLoc = at("screen"); timeLoc = at("time"); wetLoc = at("wet"); rainLoc = at("rain"); sunLoc = at("sunDir"); duskLoc = at("dusk");
     glUseProgram(program);
     glUniform1i(at("noiseT"), 0); glUniform1i(at("photoT"), 1); glUniform1i(at("atlasT"), 2);
@@ -220,6 +223,7 @@ struct Fine { GLuint buffer = 0; GLsizei vertices = 0; };
 std::map<size_t, Fine> fine[2];  // [0] = 4x tikon, [1] = 16x
 void splitLegs();
 std::vector<size_t> houseId;  // har imarat ka mesh
+size_t animId[4] = {};       // chhatri, plane, pankha, panchhi ka pankh
 size_t interiorId = 0;
 void buildHouses() {
     // CITY_BUILDINGS ke kram me: kis jagah kaisi basti
@@ -231,6 +235,11 @@ void buildHouses() {
         if (i < static_cast<int>(houseId.size()) && houseId[i] < meshData.size()) meshData[houseId[i]] = std::move(bytes);
         else { houseId.resize(i + 1); houseId[i] = meshData.size(); meshData.push_back(std::move(bytes)); }
         i++;
+    }
+    const Mesh extra[4] = {canopy(), airplane(), propeller(), wing()};
+    for (int k = 0; k < 4; k++) {
+        if (animId[k] && animId[k] < meshData.size()) meshData[animId[k]] = extra[k].bytes;
+        else { animId[k] = meshData.size(); meshData.push_back(extra[k].bytes); }
     }
     auto inside = interior().bytes;
     if (interiorId && interiorId < meshData.size()) meshData[interiorId] = std::move(inside);
@@ -426,6 +435,7 @@ void dropFine() {
     }
 }
 
+float seconds();
 void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     if (id >= meshBuffer.size()) return;
     if (id < bounds.size()) {
@@ -436,6 +446,12 @@ void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
                    m[2] * b[0] + m[6] * b[1] + m[10] * b[2] + m[14], b[3] * grow)) return;
     }
     setMatrix(world);
+    float sway = 0;
+    if (id >= PROPS_AT && id < PROPS_AT + PROP_TYPES) {
+        const int type = static_cast<int>(id - PROPS_AT);
+        sway = type <= PINE ? 0.0028f : type == GRASS || type == FLOWER ? 0.22f : 0.0f;
+    }
+    glUniform2f(windLoc, sway * (1.0f + raining * 2.0f), seconds());
     glUniform4f(colorLoc, ((tint >> 16) & 255) / 255.0f, ((tint >> 8) & 255) / 255.0f, (tint & 255) / 255.0f, 1);
     const Fine* heavy = nullptr;
     if (detail > 0) {
@@ -537,12 +553,28 @@ void soldier(const Look& s) {
         twist = std::max(-1.1f, std::min(1.1f, twist));
     }
     auto cycle = [&](int count, float speed) { const int i = static_cast<int>(seconds() * speed) % count; return backwards ? count - 1 - i : i; };
+    // apne sipahi ke liye: zameen par utarne aur bandook badalne ka pal yaad rakho
+    static float wasY = 0, landed = -9, swapped = -9;
+    static int held = -1;
+    const bool mine = std::hypot(s.x - focusX, s.z - focusZ) < 0.2f;
+    if (mine && pass == 0) {
+        if (wasY > 0.25f && s.y <= 0.05f) {
+            landed = seconds();
+            for (int i = 0; i < 10; i++) smokes.push_back({s.x + std::sin(i * 0.63f) * 0.5f, 0.1f, s.z + std::cos(i * 0.63f) * 0.5f, seconds()});
+        }
+        if (held >= 0 && held != s.weapon) swapped = seconds();
+        wasY = s.y; held = s.weapon;
+    }
+    const float squat = mine ? std::max(0.0f, 1.0f - (seconds() - landed) / 0.35f) : 0.0f;
+    const float draw = mine ? std::max(0.0f, 1.0f - (seconds() - swapped) / 0.35f) : 0.0f;
+    const bool falling = s.y > 2.5f;  // plane se koodna
     const bool prone = s.stance == 2, air = s.y > 0.05f, firing = s.flash && s.action != RELOADING;
     const bool blade = s.weapon == G_KNIFE, pistol = s.weapon == PISTOL, heavy = s.weapon == G_SNIPER || s.weapon == SHOTGUN;
     const float t = seconds(), step = std::sin(t * 12 * 0.785f);  // daud ka ek kadam
     int low = L_IDLE_AT;
     if (prone) low = L_IDLE_AT;  // lete hue pair daudte nahi, rengte hain
     else if (air) low = L_JUMP_AT;
+    else if (squat > 0.15f && !moving) low = L_SIT_AT;
     else if (s.stance == 1) low = moving ? L_SNEAK_AT + cycle(L_SNEAK_N, 8) : L_SIT_AT;
     else if (moving) low = L_RUN_AT + cycle(L_RUN_N, 12);
     int upper = U_AIM_AT;
@@ -558,7 +590,8 @@ void soldier(const Look& s) {
             tilt = -twist * 0.08f;
             bob = std::fabs(step) * 0.05f;
         } else if (air) lean = 0.1f;
-        else bob = std::sin(t * 2) * 0.008f;                                // saans
+        else { bob = std::sin(t * 2) * 0.008f; turn = std::sin(t * 0.5f + s.x) * 0.06f; }  // saans, idhar udhar dekhna
+        lean += squat * 0.4f;
     } else { lean = -0.22f; if (moving) tilt = std::sin(t * 6) * 0.1f; }  // chhati utha kar
     if (firing && !blade) lean -= (heavy ? 0.09f : pistol ? 0.05f : 0.025f) * (prone ? 0.4f : 1.0f);  // jhatka
     if (blade && s.flash) { turn = std::sin(t * 14) * 0.7f; lean += 0.2f; }  // chaaku ka vaar
@@ -569,6 +602,19 @@ void soldier(const Look& s) {
         if (far < 25 && fineUsed < (level >= 4 ? 6 : 4)) { detail = level >= 4 && far < 8 ? 2 : 1; fineUsed++; }
     }
     Mat base = root;
+    if (falling) {
+        // pehle pet ke bal girna, phir chhatri khulte hi seedha latak kar jhoolna
+        const float open = std::max(0.0f, std::min(1.0f, (34.0f - s.y) / 4.0f));
+        const float swing = std::sin(t * 2.2f) * 0.16f * open;
+        base = multiply(multiply(root, pitched(0, 0.9f, 0, 1.25f * (1 - open) + swing * 0.6f)), multiply(rolled(swing), placed(0, -0.9f, 0, 1, 1, 1, 0)));
+        lean = 0; turn = 0;
+        if (open > 0.05f) {
+            glUniform1f(usePalLoc, 0); glUniform1i(matLoc, gfx::PLAIN);
+            const float grow = 0.25f + 0.75f * open + std::sin(open * 3.14159f) * 0.18f;  // khulte waqt jhatka
+            draw3d(animId[0], multiply(multiply(root, rolled(swing)), placed(0, 4.1f, 0, grow, 0.4f + 0.6f * open, grow, 0)));
+            glUniform1f(usePalLoc, 1); glUniform1i(matLoc, gfx::CLOTH);
+        }
+    }
     if (prone) base = multiply(root, pitched(0, 0.22f, -0.9f, 1.45f));
     const float* hip = PELVIS[low - LOW_AT];
     if (prone && legAt[0] >= 0) {
@@ -579,6 +625,15 @@ void soldier(const Look& s) {
             const Mat leg = multiply(multiply(placed(hip[0], hip[1] + push * 0.14f, hip[2], 1, 1, 1, 0), rolled(out)), placed(-hip[0], -hip[1], -hip[2], 1, 1, 1, 0));
             draw3d(legAt[side], multiply(base, leg));
         }
+    } else if (falling && legAt[0] >= 0) {
+        // hawa me pair chalte hain
+        for (int side = 0; side < 2; side++) {
+            const float kickLeg = std::sin(t * 5 + side * 3.14159f) * 0.22f, out = (side ? 1 : -1) * (s.y > 34 ? 0.35f : 0.06f);
+            const float* at = PELVIS[L_IDLE_AT - LOW_AT];
+            const Mat leg = multiply(multiply(placed(at[0], at[1], at[2], 1, 1, 1, 0), multiply(pitched(0, 0, 0, kickLeg), rolled(out))), placed(-at[0], -at[1], -at[2], 1, 1, 1, 0));
+            draw3d(legAt[side], multiply(base, leg));
+        }
+        hip = PELVIS[L_IDLE_AT - LOW_AT];
     } else draw3d(low, multiply(base, placed(0, bob, 0, 1, 1, 1, twist)));
     const float c = std::cos(twist), n = std::sin(twist);
     Mat torso = multiply(base, placed(c * hip[0] + n * hip[2], hip[1] + bob, -n * hip[0] + c * hip[2], 1, 1, 1, turn));
@@ -597,6 +652,8 @@ void soldier(const Look& s) {
     else if (air) dip = 0.25f;
     if (prone) dip -= 1.45f + lean;                                                        // lete hue nali seedhi aage
     Mat gun = multiply(multiply(torso, pitched(hand[0], hand[1], hand[2] - kick, dip)), rolled(cant));
+    if (falling) return;  // girte waqt bandook peeth par
+    if (draw > 0) gun = multiply(gun, pitched(0, -draw * 0.25f, -draw * 0.3f, draw * 1.3f));  // nayi bandook nikaalna
     draw3d(gunModel(s.weapon), gun);
     if (pass == 0) {
         static float smoked = 0;
@@ -1015,16 +1072,35 @@ void predict(float& x, float& z, int stance, const std::vector<Rect>& walls) {
 std::chrono::steady_clock::time_point netDropEnd;  // online parachute kab khatam
 
 void drawDrop(float px, float pz, float remain) {
-    if (remain <= 0) return;
-    const float y = remain * 7, fly = (6 - remain) * 14;
-    box(px, y + 4.3f, pz, 3.0f, 0.25f, 1.8f, 0xD9622B);
-    for (float side : {-1.9f, 1.9f}) box(px + side, y + 4.0f, pz, 1.0f, 0.22f, 1.8f, 0xE8E2D0);
-    for (float side : {-0.7f, 0.7f}) box(px + side, y + 1.7f, pz, 0.04f, 2.6f, 0.04f, 0x222222);
-    const float ax = px - 12 + fly * 0.3f, ay = 52, az = pz - 25 - fly * 0.4f;
-    box(ax, ay, az, 2.2f, 2.0f, 13.0f, 0x8A9098);
-    box(ax, ay + 0.4f, az, 17.0f, 0.3f, 2.6f, 0x6E747C);
-    box(ax, ay + 0.6f, az + 5.8f, 6.0f, 0.25f, 1.4f, 0x6E747C);
-    box(ax, ay + 2.2f, az + 5.8f, 0.3f, 2.4f, 1.4f, 0xB03A2E);
+    // plane koodne ke baad bhi thodi der udta rehta hai; chhatri soldier() banata hai
+    static float began = -99;
+    static float last = 0;
+    if (remain > last + 1.0f) began = seconds();
+    last = remain;
+    const float since = seconds() - began;
+    if (since > 14) return;
+    const float ax = px - 12 + since * 4.2f, ay = 52 + std::sin(since * 1.3f) * 0.4f, az = pz - 25 + since * 13.0f;
+    const float heading = std::atan2(4.2f, 13.0f), bank = std::sin(since * 0.8f) * 0.08f;
+    const Mat body = multiply(placed(ax, ay, az, 1, 1, 1, heading), rolled(bank));
+    glUniform1f(usePalLoc, 0); glUniform1i(matLoc, gfx::PAINT); glUniform1f(detailLoc, 0.2f);
+    draw3d(animId[1], body);
+    for (float side : {-4.2f, 4.2f}) draw3d(animId[2], multiply(multiply(body, placed(side, 0.95f, 2.9f, 1, 1, 1, 0)), rolled(seconds() * 31 + side)));
+    glUniform1i(matLoc, gfx::PLAIN);
+    if (smokes.size() < 40 && static_cast<int>(since * 12) % 2 == 0)
+        for (float side : {-4.2f, 4.2f}) smokes.push_back({ax + std::cos(heading) * side, ay + 0.9f, az - std::sin(side) * 0.1f - 1.0f, seconds()});
+}
+// panchhiyon ka jhund: pankh phadphadate, chakkar lagate
+void birds(float px, float pz) {
+    glUniform1f(usePalLoc, 0); glUniform1i(matLoc, gfx::PLAIN); glUniform1f(detailLoc, 0);
+    const float t = seconds();
+    for (int i = 0; i < 9; i++) {
+        const float a = t * 0.16f + i * 0.11f + (i % 3) * 0.04f, r = 34.0f + (i % 4) * 2.5f;
+        const float x = px * 0.5f + std::sin(a) * r, z = pz * 0.5f + std::cos(a) * r, y = 21 + (i % 3) * 1.4f + std::sin(t * 0.9f + i) * 0.8f;
+        const float flap = std::sin(t * 9 + i * 1.7f) * 0.7f;
+        const Mat bird = placed(x, y, z, 1, 1, 1, a + 1.5708f);
+        draw3d(animId[3], multiply(bird, rolled(flap)));
+        draw3d(animId[3], multiply(bird, rolled(3.14159265f - flap)));
+    }
 }
 
 void drawOnline() {
@@ -1062,7 +1138,7 @@ void drawOnline() {
         const float ahead = std::min(age, 0.1f) * TRACER;
         bullet(k.x + std::sin(k.angle) * ahead, k.y, k.z + std::cos(k.angle) * ahead, k.angle, k.mine);
     }
-    if (pass == 0) { drawDrop(px, pz, remain); drawSparks(); zoneWall(snap.radius, px, pz); }
+    if (pass == 0) { drawDrop(px, pz, remain); birds(px, pz); drawSparks(); zoneWall(snap.radius, px, pz); }
 }
 
 void drawSoldier(const Soldier& u, int weapon, int skin, float angle, unsigned marker) {
@@ -1238,6 +1314,7 @@ void drawPractice() {
     if (game.raceMode) { setCamera(px, 0.7f, pz, game.cars[0].heading, -0.12f, 0, false, {}); raceScene(); return; }
     scenery(px, pz, PRACTICE_MAP * 2 + 20, game.houses, game.crates, game.props, game.areas);
     drawDrop(px, pz, game.drop);
+    if (pass == 0) birds(px, pz);
     for (const auto& v : game.cars)
         if (std::hypot(v.x - px, v.z - pz) < 70) vehicle(v);
     for (size_t i = 0; i < skids.size(); i += 3) box(skids[i], 0.097f, skids[i + 1], 0.24f, 0.006f, 0.55f, 0x101012, skids[i + 2]);

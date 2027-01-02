@@ -46,7 +46,7 @@ inline GLuint link(const char* vs, const char* fs) {
 
 // ---------- duniya ka shader ----------
 const char* const WORLD_VS = R"(#version 300 es
-uniform mat4 m, w; uniform vec4 c; uniform float usePal; uniform vec3 pal[14];
+uniform mat4 m, w; uniform vec4 c; uniform float usePal; uniform vec3 pal[14]; uniform vec2 wind;  // x = jhool, y = samay
 in vec3 p; in vec4 col; in vec3 nrm; in vec2 tc;
 out vec3 v, P, N, L; out vec2 at; out float depthW; flat out int reg;
 void main(){
@@ -55,11 +55,17 @@ void main(){
   if (usePal > 0.5) { reg = int(col.a * 255.0 + 0.5); if (reg > 0) base = pal[reg]; }
   v = base * c.rgb; at = tc;
   L = p;
-  P = (w * vec4(p, 1.0)).xyz;
+  vec3 q = p;
+  if (wind.x > 0.0) {
+    float phase = w[3].x * 0.31 + w[3].z * 0.23, high = max(p.y, 0.0);
+    q.xz += vec2(sin(wind.y * 1.6 + phase + p.y * 0.4), cos(wind.y * 1.15 + phase * 1.7)) * wind.x * high * high
+          + vec2(sin(wind.y * 5.0 + p.x * 3.0 + p.z * 2.0)) * wind.x * high * 0.35;  // patton ki thartharahat
+  }
+  P = (w * vec4(q, 1.0)).xyz;
   // naap badalne par normal sahi rahe
   mat3 r = mat3(w);
   N = r * (nrm / max(vec3(dot(r[0], r[0]), dot(r[1], r[1]), dot(r[2], r[2])), vec3(1e-6)));
-  gl_Position = m * vec4(p, 1.0); depthW = gl_Position.w;
+  gl_Position = m * vec4(q, 1.0); depthW = gl_Position.w;
 })";
 
 const char* const WORLD_FS = R"(#version 300 es
