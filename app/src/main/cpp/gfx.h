@@ -164,6 +164,18 @@ void main() {
     float lum = dot(x.rgb, vec3(0.3, 0.59, 0.11));
     height = lum; strength = 0.004; gloss = 0.06;
     mirror = clamp((x.b - x.r) * 1.6, 0.0, 0.18) * step(lum, 0.45);
+    gloss = mix(0.08, 0.75, step(0.001, mirror));                    // roughness map: sheesha chikna, plaster khurdura
+    if (lamp < 0.01) {                                               // bahar ki deewar: mausam ka asar
+      float wall = 1.0 - step(0.5, abs(n.y));
+      float streak = noise(vec2(flatUv.x * 1.9, flatUv.y * 0.11)) * noise(vec2(flatUv.x * 5.3, flatUv.y * 0.3 + 0.4));
+      float peel = smoothstep(0.62, 0.74, noise(flatUv * 0.33) * 0.7 + noise(flatUv * 2.7) * 0.3) * wall;
+      float moss = (1.0 - smoothstep(0.15, 1.5, P.y + noise(flatUv * 1.3) * 0.9)) * wall;
+      albedo *= 1.0 - smoothstep(0.24, 0.5, streak) * 0.34 * wall;   // baarish ki kaali dhaariyan
+      albedo = mix(albedo, albedo * vec3(0.74, 0.68, 0.6), peel);    // jhadta plaster
+      albedo = mix(albedo, vec3(0.09, 0.12, 0.05), moss * 0.5);      // neeche kaai
+      albedo *= mix(1.0, mix(0.6, 1.0, smoothstep(0.0, 1.1, P.y)), wall);  // zameen ke paas AO
+      height -= peel * 0.25;
+    }
   } else if (mat == 5) {
     mirror = 0.04 + 0.35 * pow(1.0 - max(dot(n, V), 0.0), 3.0); gloss = 1.0; rough = 1.5;
     if (stripe > -0.5) {  // chalne wali gaadi: flakes, stripes, darwaze ki lakeer
@@ -222,7 +234,10 @@ void main() {
   vec3 col = albedo * (ambient * (mat == 9 ? 1.3 : 1.0) + lamp * vec3(1.0, 0.88, 0.68) + vec3(1.02, 0.90, 0.70) * sun);
   if (dusk > 0.5) col *= mix(vec3(0.82, 0.76, 1.0), vec3(1.4, 0.96, 0.66), clamp(sun * 1.6, 0.0, 1.0));
   vec3 H = normalize(sunDir + V);
-  col += vec3(1.0, 0.9, 0.75) * pow(max(dot(n, H), 0.0), mix(12.0, 160.0, gloss)) * gloss * sun;
+  float a2 = clamp(1.0 - gloss * 0.82, 0.16, 1.0); a2 *= a2 * a2 * a2;          // GGX (PBR)
+  float nh = max(dot(n, H), 0.0), vh = max(dot(V, H), 0.0), denom = nh * nh * (a2 - 1.0) + 1.0;
+  float F = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
+  col += vec3(1.0, 0.9, 0.75) * min(a2 / (denom * denom) * F / max(4.0 * vh * vh, 0.4), 2.5) * sun;
   if (mirror > 0.001) col = mix(col, sky(reflect(-V, n), rough), mirror);
   if (mat == 2 && reflOn > 1.5) {  // geeli race sadak: gaadiyon ki parchhai, paani ke dhabbon me saaf
     vec2 ripple = vec2(noise(P.xz * 0.8), noise(P.xz * 0.8 + 0.37)) - 0.5;
@@ -306,6 +321,11 @@ void main(){
   }
   float sun = max(dot(n, sunDir), 0.0);
   vec3 ambient = mix(vec3(0.40, 0.36, 0.31), vec3(0.56, 0.64, 0.78), n.y * 0.5 + 0.5);
+  if (mat == 9 && lamp < 0.01 && abs(n.y) < 0.5) {  // kaai, dhaariyan aur zameen ke paas AO
+    vec2 w = vec2(abs(n.x) > abs(n.z) ? P.z : P.x, P.y);
+    float streak = texture(noiseT, vec2(w.x * 0.03, w.y * 0.002)).r;
+    albedo *= (1.0 - smoothstep(0.55, 0.8, streak) * 0.22) * mix(0.66, 1.0, smoothstep(0.0, 1.1, P.y));
+  }
   vec3 col = albedo * (ambient * (mat == 9 ? 1.25 : 1.0) + lamp * vec3(1.0, 0.88, 0.68) + vec3(0.92, 0.82, 0.64) * sun);
   // halka ambient occlusion: deewar aur pair zameen ke paas gehre
   if (abs(n.y) < 0.5 && P.y > -0.05) col *= mix(0.68, 1.0, clamp(P.y * 0.8, 0.0, 1.0));
