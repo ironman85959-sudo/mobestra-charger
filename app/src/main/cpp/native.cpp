@@ -59,6 +59,9 @@ std::vector<Area> netAreas;
 // goli lagne ki chingari, aur screen par damage number ke liye jaankari
 struct Spark { float x, z, born; };
 std::vector<Spark> sparks;
+struct Puff { float x, y, z, born; };
+std::vector<Puff> smokes;      // nali se nikla dhuan
+std::vector<float> dusts;      // is frame ki pairon ki dhool: x, y, z, size
 std::mutex shared;          // neeche ki do cheezein UI thread bhi padhta hai
 std::vector<float> newHits;  // x, z, damage, kill
 
@@ -554,6 +557,21 @@ void soldier(const Look& s) {
     if (prone) dip -= 1.45f + lean;                                                        // lete hue nali seedhi aage
     Mat gun = multiply(multiply(torso, pitched(hand[0], hand[1], hand[2] - kick, dip)), rolled(cant));
     draw3d(gunModel(s.weapon), gun);
+    if (pass == 0) {
+        static float smoked = 0;
+        const float now = seconds();
+        if (firing && !blade && now - smoked > 0.03f && smokes.size() < 40) {
+            const float reach = pistol ? 0.34f : 0.85f;
+            smokes.push_back({gun.m[12] + gun.m[8] * reach, gun.m[13] + gun.m[9] * reach, gun.m[14] + gun.m[10] * reach, now});
+            smoked = now;
+        }
+        if (moving && !air && s.stance == 0 && dusts.size() < 400)  // daudte pairon se dhool
+            for (int i = 0; i < 5; i++) {
+                const float life = std::fmod(now * 2.4f + i * 0.2f + s.x * 0.37f, 1.0f), side = (i % 2 ? 0.17f : -0.17f);
+                const float back = 0.15f + life * 0.7f, ax = std::sin(s.angle), az = std::cos(s.angle);
+                dusts.insert(dusts.end(), {s.x - ax * back + az * side, 0.08f + life * 0.25f, s.z - az * back - ax * side, 0.06f + life * 0.2f});
+            }
+    }
     if (s.flash && s.action != RELOADING && !blade) {  // muh se aag
         const float muzzle[5] = {0.34f, 0.85f, 0.85f, 0.45f, 0.9f}, z0 = muzzle[s.weapon];
         const float fx = gun.m[8] * z0 + gun.m[12], fy = gun.m[9] * z0 + gun.m[13] + 0.06f, fz = gun.m[10] * z0 + gun.m[14];
@@ -608,15 +626,7 @@ void bullet(float x, float y, float z, float angle, bool mine) {  // lambi lakee
 
 void drawSparks() {
     const float now = seconds();
-    for (const auto& k : sparks) {
-        const float age = now - k.born, size = 0.2f * (1 - age / 0.4f);
-        if (size <= 0) continue;
-        for (int i = 0; i < 7; i++) {
-            const float t = i * 0.9f + k.x, out = age * 4;
-            box(k.x + std::cos(t) * out, 1.3f + std::sin(i * 2.1f) * out * 0.6f, k.z + std::sin(t) * out, size, size, size, i % 2 ? 0xE0243A : 0xFFB703, t);
-        }
-    }
-    sparks.erase(std::remove_if(sparks.begin(), sparks.end(), [now](const Spark& k) { return now - k.born > 0.4f; }), sparks.end());
+    sparks.erase(std::remove_if(sparks.begin(), sparks.end(), [now](const Spark& k) { return now - k.born > 0.7f; }), sparks.end());
 }
 
 // safe zone ki neeli paardarshi deewar (sabse aakhir me draw karo)
@@ -1268,6 +1278,37 @@ void particles(const Mat& vp) {
         add(x, 0.4f + rnd(i + 33) * 4 + std::sin(t + i) * 0.3f, z, px * 0.02f);
     }
     if (raining < 0.5f) flush(GL_POINTS, 1.0f, 0.93f, 0.7f, 0.5f, true); else data.clear();
+    // pairon ki dhool
+    for (size_t i = 0; i + 3 < dusts.size(); i += 4) add(dusts[i], dusts[i + 1], dusts[i + 2], px * dusts[i + 3]);
+    dusts.clear();
+    flush(GL_POINTS, 0.72f, 0.64f, 0.5f, 0.22f, true);
+    // nali ka dhuan: phailta aur upar uthta
+    smokes.erase(std::remove_if(smokes.begin(), smokes.end(), [t](const Puff& k) { return t - k.born > 0.7f; }), smokes.end());
+    for (const auto& k : smokes) {
+        const float age = t - k.born;
+        add(k.x + rnd(static_cast<int>(k.born * 97)) * age * 0.3f, k.y + age * 0.5f, k.z, px * (0.07f + age * 0.35f));
+    }
+    flush(GL_POINTS, 0.8f, 0.8f, 0.82f, 0.2f, true);
+    // goli lagne par: dhool ka gola, ud-te tukde aur chingariyan
+    for (const auto& k : sparks) {
+        const float age = t - k.born;
+        if (age < 0.5f) for (int i = 0; i < 8; i++) add(k.x + (rnd(i) - 0.5f) * age * 2.2f, 1.25f + (rnd(i + 20) - 0.3f) * age * 1.6f, k.z + (rnd(i + 40) - 0.5f) * age * 2.2f, px * (0.09f + age * 0.4f));
+    }
+    flush(GL_POINTS, 0.6f, 0.52f, 0.42f, 0.28f, true);
+    for (const auto& k : sparks) {
+        const float age = t - k.born;
+        for (int i = 0; i < 12; i++) add(k.x + (rnd(i + 60) - 0.5f) * age * 5, 1.3f + rnd(i + 70) * age * 3 - age * age * 7, k.z + (rnd(i + 80) - 0.5f) * age * 5, px * 0.035f);
+    }
+    flush(GL_POINTS, 0.65f, 0.08f, 0.06f, 0.9f, true);
+    for (const auto& k : sparks) {
+        const float age = t - k.born;
+        if (age > 0.22f) continue;
+        for (int i = 0; i < 14; i++) {
+            const float dx = rnd(i + 100) - 0.5f, dy = rnd(i + 120) - 0.4f, dz = rnd(i + 140) - 0.5f, a = age * 9, b = a + 0.22f;
+            add(k.x + dx * a, 1.3f + dy * a, k.z + dz * a, 1); add(k.x + dx * b, 1.3f + dy * b, k.z + dz * b, 1);
+        }
+    }
+    flush(GL_LINES, 1.0f, 0.78f, 0.3f, 0.95f, false);
     if (raining > 0.02f) {
         for (int i = 0; i < static_cast<int>(900 * raining); i++) {
             const float x = eye[0] + rnd(i) * 36 - 18, z = eye[2] + rnd(i + 1000) * 36 - 18;
