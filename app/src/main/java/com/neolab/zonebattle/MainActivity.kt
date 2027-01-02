@@ -124,7 +124,7 @@ class NativeRenderer(private val hud: View) : GLSurfaceView.Renderer {
         // patton ke kinare kaale na padein, isliye alpha se rang guna na ho
         val options = BitmapFactory.Options().apply { inPremultiplied = false }
         for (i in ids.indices) {
-            val image = hud.context.assets.open(files[i]).use { BitmapFactory.decodeStream(it, null, options)!! }
+            val image = Assets.open(hud.context, files[i]).use { BitmapFactory.decodeStream(it, null, options)!! }
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[i])
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, image, 0)
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
@@ -529,7 +529,37 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        Native.loadModels(assets.open("models.bin").use { it.readBytes() })
+        val wanted = Assets.missing(this)
+        if (wanted.isEmpty()) startGame() else fetch(wanted)
+    }
+
+    /** pehli baar: game ki bhaari files server se */
+    private fun fetch(wanted: List<Assets.Item>) {
+        val size = wanted.sumOf { it.size } / 1_000_000
+        val status = label("GAME DATA DOWNLOAD HO RAHA HAI (${size} MB)", 16f)
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        val retry = android.widget.Button(this).apply { text = "DOBARA KOSHISH"; visibility = View.GONE; setOnClickListener { fetch(wanted) } }
+        setContentView(android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setGravity(Gravity.CENTER)
+            setBackgroundColor(Color.rgb(11, 15, 24))
+            setPadding(dp(60), dp(20), dp(60), dp(20))
+            addView(status)
+            addView(bar, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(30)))
+            addView(retry)
+        })
+        Thread {
+            try {
+                Assets.download(this, Assets.missing(this)) { percent -> runOnUiThread { bar.progress = percent; status.text = "GAME DATA: $percent%  (${size} MB, sirf ek baar)" } }
+                runOnUiThread { if (!isDestroyed) startGame() }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Download ruk gaya. Internet dekho. (${e.message})"; retry.visibility = View.VISIBLE }
+            }
+        }.start()
+    }
+
+    private fun startGame() {
+        Native.loadModels(Assets.open(this, "models.bin").use { it.readBytes() })
         Native.loadGuns(assets.open("guns.bin").use { it.readBytes() })
         Native.newGame()
         Native.setAim(PI.toFloat(), -0.04f)
@@ -753,13 +783,14 @@ class MainActivity : Activity() {
 
     @Deprecated("Purane Android ke liye")
     override fun onBackPressed() {
-        if (net.mode == Mode.MENU) finish() else hud.quit()
+        if (!::hud.isInitialized || net.mode == Mode.MENU) finish() else hud.quit()
     }
 
-    override fun onResume() { super.onResume(); surface.onResume() }
+    override fun onResume() { super.onResume(); if (::surface.isInitialized) surface.onResume() }
     override fun onPause() {
         super.onPause()
         // lobby me WhatsApp par code bhejne jaate hain, isliye sirf chalta match chhodo
+        if (!::surface.isInitialized) return
         if (net.mode == Mode.ONLINE) net.leave()
         surface.onPause()
     }
