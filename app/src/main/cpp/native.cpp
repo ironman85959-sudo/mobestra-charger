@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <array>
+#include <map>
 #include <mutex>
 #include "anim_data.h"
 #include "game.h"
@@ -16,6 +17,7 @@
 #include "japan_data.h"
 #include "town_data.h"
 #include "city_mesh.h"
+#include "refine.h"
 #include "net.h"
 
 namespace {
@@ -214,6 +216,8 @@ void appendMeshes(const std::vector<uint8_t>& v) {
     }
 }
 
+struct Fine { GLuint buffer = 0; GLsizei vertices = 0; };
+std::map<size_t, Fine> fine[2];  // [0] = 4x tikon, [1] = 16x
 void splitLegs();
 std::vector<size_t> houseId;  // har imarat ka mesh
 size_t interiorId = 0;
@@ -233,6 +237,7 @@ void buildHouses() {
     else { interiorId = meshData.size(); meshData.push_back(std::move(inside)); }
 }
 void setupGl() {
+    for (auto& set : fine) set.clear();  // naya context: purane buffer khatam
     buildCube();
     fullProgram = gfx::link(gfx::WORLD_VS, gfx::WORLD_FS);
     liteProgram = gfx::link(gfx::WORLD_VS, gfx::LITE_FS);
@@ -396,6 +401,31 @@ void blob(float x, float z, float r) {
     glDisable(GL_BLEND);
 }
 
+// ULTRA/MAX: character ke bhaari model, pehli baar dikhne par bante hain
+int detail = 0;                  // abhi jo ban raha hai uska: 0, 1, 2
+int fineMade = 0, fineUsed = 0;  // is frame me kitne naye bane / kitne sipahi bhaari
+
+const Fine* finer(size_t id, int steps) {
+    auto found = fine[steps - 1].find(id);
+    if (found != fine[steps - 1].end()) return &found->second;
+    if (fineMade >= 1 || id >= meshData.size()) return nullptr;  // ek frame me ek hi, taaki atke nahi
+    fineMade++;
+    auto bytes = gfx::refine(meshData[id]);
+    if (steps == 2) bytes = gfx::refine(bytes);
+    Fine f;
+    glGenBuffers(1, &f.buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, f.buffer);
+    glBufferData(GL_ARRAY_BUFFER, bytes.size(), bytes.data(), GL_STATIC_DRAW);
+    f.vertices = static_cast<GLsizei>(bytes.size() / STRIDE);
+    return &(fine[steps - 1][id] = f);
+}
+void dropFine() {
+    for (auto& set : fine) {
+        for (auto& f : set) glDeleteBuffers(1, &f.second.buffer);
+        set.clear();
+    }
+}
+
 void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     if (id >= meshBuffer.size()) return;
     if (id < bounds.size()) {
@@ -407,7 +437,12 @@ void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     }
     setMatrix(world);
     glUniform4f(colorLoc, ((tint >> 16) & 255) / 255.0f, ((tint >> 8) & 255) / 255.0f, (tint & 255) / 255.0f, 1);
-    glBindBuffer(GL_ARRAY_BUFFER, meshBuffer[id]);
+    const Fine* heavy = nullptr;
+    if (detail > 0) {
+        heavy = finer(id, detail);
+        if (!heavy && detail > 1) heavy = finer(id, 1);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, heavy ? heavy->buffer : meshBuffer[id]);
     glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, STRIDE, nullptr);
     glEnableVertexAttribArray(colLoc);
     glEnableVertexAttribArray(nrmLoc);
@@ -415,7 +450,7 @@ void draw3d(size_t id, const Mat& world, unsigned tint = 0xFFFFFF) {
     glVertexAttribPointer(colLoc, 4, GL_UNSIGNED_BYTE, GL_TRUE, STRIDE, reinterpret_cast<const void*>(12));
     glVertexAttribPointer(nrmLoc, 3, GL_BYTE, GL_TRUE, STRIDE, reinterpret_cast<const void*>(16));
     glVertexAttribPointer(uvLoc, 2, GL_UNSIGNED_SHORT, GL_TRUE, STRIDE, reinterpret_cast<const void*>(20));
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(meshData[id].size() / STRIDE));
+    glDrawArrays(GL_TRIANGLES, 0, heavy ? heavy->vertices : static_cast<GLsizei>(meshData[id].size() / STRIDE));
 }
 
 void model(size_t id, float x, float y, float z, float angle = 0, float sx = 1, float sy = 1, float sz = 1, unsigned tint = 0xFFFFFF, const Mat* ready = nullptr) {
@@ -528,6 +563,11 @@ void soldier(const Look& s) {
     if (firing && !blade) lean -= (heavy ? 0.09f : pistol ? 0.05f : 0.025f) * (prone ? 0.4f : 1.0f);  // jhatka
     if (blade && s.flash) { turn = std::sin(t * 14) * 0.7f; lean += 0.2f; }  // chaaku ka vaar
 
+    // kaunsa model: paas wale bhaari, door wale halke. parchhai/parchhayi-aks me hamesha halka
+    if (pass == 0 && level >= 3) {
+        const float far = std::hypot(s.x - eye[0], s.z - eye[2]);
+        if (far < 25 && fineUsed < (level >= 4 ? 6 : 4)) { detail = level >= 4 && far < 8 ? 2 : 1; fineUsed++; }
+    }
     Mat base = root;
     if (prone) base = multiply(root, pitched(0, 0.22f, -0.9f, 1.45f));
     const float* hip = PELVIS[low - LOW_AT];
@@ -544,6 +584,7 @@ void soldier(const Look& s) {
     Mat torso = multiply(base, placed(c * hip[0] + n * hip[2], hip[1] + bob, -n * hip[0] + c * hip[2], 1, 1, 1, turn));
     torso = multiply(multiply(torso, pitched(0, 0, 0, lean)), rolled(tilt));
     draw3d(upper, torso);
+    detail = 0;
     glUniform1f(usePalLoc, 0);
     glUniform1i(matLoc, gfx::PAINT);
     const float* hand = HAND[upper - UP_AT];
@@ -1328,6 +1369,8 @@ void draw() {
     // mausam: har 4 minute me ek baar baarish; ghadi se, taaki sab players ko ek jaisa dikhe
     const float cycle = clockNow >= 0 ? clockNow : std::fmod(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), 240.0);
     level = quality.load();
+    fineMade = fineUsed = 0;
+    if (level < 3) dropFine();  // halke level par memory wapas
     const bool ultra = level >= 2;  // shadow wala poora shader
     lite = !ultra;
     static auto before = std::chrono::steady_clock::now(), changedAt = before;

@@ -382,11 +382,11 @@ void main(){
       int taps = quality > 1.5 ? 8 : 4;
       for (int i = 0; i < taps; i++) {
         float a = turn + float(i) * (quality > 1.5 ? 0.785 : 1.571), r = reach * (0.3 + 0.7 * fract(float(i) * 0.618));
-        vec2 o = vec2(cos(a), sin(a)) * r * texel;
-        float a1 = d - depth(uv + o), a2 = d - depth(uv - o);
+        vec2 o = floor(vec2(cos(a), sin(a)) * r + 0.5) * texel, c0 = (floor(uv / texel) + 0.5) * texel;  // texel ke beech se, warna sadak par dhaariyan
+        float d0 = depth(c0), a1 = d0 - depth(c0 + o), a2 = d0 - depth(c0 - o);
         // dono taraf ka ausat: dhalaan par jhootha andhera nahi
         float mid = (a1 + a2) * 0.5;
-        occ += smoothstep(0.02, 0.35, mid) * (1.0 - smoothstep(0.3, 0.8, mid));
+        occ += smoothstep(0.02 + d * 0.004, 0.35 + d * 0.004, mid) * (1.0 - smoothstep(0.3, 0.8, mid));
       }
       col *= 1.0 - occ / float(taps) * 0.62 * (1.0 - smoothstep(40.0, 70.0, d));
     }
